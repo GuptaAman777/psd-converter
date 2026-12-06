@@ -1,11 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Cpu, Download, Loader2, CheckCircle2, Sparkles, Wand2, Workflow,
+  Cpu, Download, CheckCircle2, Sparkles, Wand2, Workflow,
   Sliders, Plus, Save, Trash2, Copy, Eye, AlertCircle
 } from "lucide-react";
-import { GlassCard, CollapsibleGlassCard, SettingRow, GlassSwitch } from "./GlassPrimitives";
+import {
+  GlassPanel,
+  GlassCard,
+  CollapsibleGlassCard,
+  SettingRow,
+  GlassSwitch,
+  GlassSelect,
+  GlassInput,
+  Button,
+  SegmentedControl,
+  Progress,
+  Spinner,
+} from "./GlassPrimitives";
 import QueueRoutingModal from "./QueueRoutingModal";
 import { apiPost } from "../api/client";
+import { buildComputeDeviceItems } from "../utils/aiModels";
 
 const FAMILIES = [
   { value: "FDAT", label: "FDAT — IllustrationJaNai V3 (2x / 4x Transformer)" },
@@ -282,6 +295,8 @@ export default function JanaiWorkspace({
   );
   const runtimeReady = bootstrap?.tools?.janai_ncnn !== false;
 
+  const deviceItems = useMemo(() => buildComputeDeviceItems(bootstrap), [bootstrap]);
+  const isCpuMode = gpuId === "-1" || (gpuId === "auto" && bootstrap?.settings?.compute_device === "cpu");
   const canLaunch =
     !isBusy &&
     selectedCount > 0 &&
@@ -343,77 +358,95 @@ export default function JanaiWorkspace({
   }, [routeReport]);
 
   return (
-    <div className="liquid-panel rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[372px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full overflow-hidden">
+    <GlassPanel className="p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[372px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full">
       <div className="lg:flex-1 lg:overflow-y-auto lg:pr-1 space-y-2.5 sm:space-y-3">
         {/* Mode Switcher Header Card */}
         <GlassCard
-          title="JaNai Routing & Models"
+          title="JaNai Routing"
           rightHeader={
             onOpenModelManager && (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="glass"
+                icon={<Download />}
                 onClick={onOpenModelManager}
                 title="Browse & Download JaNai / NCNN model packs"
-                className="liquid-pill-btn rounded-full px-2.5 py-1 text-[10.5px] font-semibold text-[var(--accent-hover)] flex items-center gap-1 cursor-pointer"
+                className="whitespace-nowrap shrink-0"
               >
-                <Download className="w-3 h-3" />
-                <span>Model Packs</span>
-              </button>
+                Model Packs
+              </Button>
             )
           }
         >
           {/* 3-Mode Segmented Control */}
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/35 border border-white/10">
-            {[
-              { id: "auto", label: "Auto Detect", icon: Wand2 },
-              { id: "workflow", label: "Workflows", icon: Workflow },
-              { id: "single", label: "Single Model", icon: Sliders },
-            ].map((m) => {
-              const Icon = m.icon;
-              const active = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  data-testid={`janai-mode-${m.id}`}
-                  onClick={() => setMode(m.id)}
-                  className={`rounded-lg py-1.5 px-2 text-[11.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition-all ${
-                    active
-                      ? "bg-[var(--accent)] text-white shadow-[0_2px_10px_var(--accent-soft)]"
-                      : "text-white/65 hover:text-white"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{m.label}</span>
-                </button>
-              );
-            })}
+          <div className="flex justify-center overflow-x-auto no-scrollbar py-0.5">
+            <SegmentedControl
+              value={mode}
+              onValueChange={setMode}
+              size="md"
+              aria-label="JaNai routing mode"
+              style={{
+                "--lg-tab-width": "104px",
+                "--lg-thumb-inset": "3px",
+                "--lg-lens-grow-x": "6px",
+                "--lg-lens-grow-y": "6px",
+              }}
+              items={[
+                {
+                  value: "auto",
+                  label: (
+                    <span data-testid="janai-mode-auto" className="inline-flex items-center justify-center gap-1">
+                      <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Auto Detect</span>
+                    </span>
+                  ),
+                },
+                {
+                  value: "workflow",
+                  label: (
+                    <span data-testid="janai-mode-workflow" className="inline-flex items-center justify-center gap-1">
+                      <Workflow className="w-3.5 h-3.5 shrink-0" />
+                      <span>Workflows</span>
+                    </span>
+                  ),
+                },
+                {
+                  value: "single",
+                  label: (
+                    <span data-testid="janai-mode-single" className="inline-flex items-center justify-center gap-1">
+                      <Sliders className="w-3.5 h-3.5 shrink-0" />
+                      <span>Single</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
 
           {/* MODE 1: AUTO DETECT */}
           {mode === "auto" && (
             <div className="space-y-2.5 pt-1">
               <SettingRow label="Scale Factor">
-                <div className="flex gap-1.5">
-                  {["2x", "4x"].map((s) => {
-                    const active = autoScale === s;
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        data-testid={`janai-auto-scale-${s}`}
-                        onClick={() => setAutoScale(s)}
-                        className={`flex-1 py-1.5 rounded-xl text-[12px] font-bold transition-all cursor-pointer border ${
-                          active
-                            ? "bg-[var(--accent)] text-white border-white/30 shadow-[0_0_16px_var(--accent-soft)]"
-                            : "liquid-pill-btn text-white/75"
-                        }`}
-                      >
+                <SegmentedControl
+                  value={autoScale}
+                  onValueChange={setAutoScale}
+                  size="sm"
+                  aria-label="Auto Detect scale factor"
+                  style={{
+                    "--lg-tab-width": "96px",
+                    "--lg-thumb-inset": "2px",
+                    "--lg-lens-grow-x": "4px",
+                    "--lg-lens-grow-y": "4px",
+                  }}
+                  items={["2x", "4x"].map((s) => ({
+                    value: s,
+                    label: (
+                      <span data-testid={`janai-auto-scale-${s}`} className="font-bold">
                         {s}
-                      </button>
-                    );
-                  })}
-                </div>
+                      </span>
+                    ),
+                  }))}
+                />
               </SettingRow>
 
               <div className="rounded-xl bg-[var(--accent-soft)]/35 border border-[var(--accent)]/25 p-2.5 text-[11.5px] text-white/80 leading-relaxed">
@@ -423,41 +456,39 @@ export default function JanaiWorkspace({
               </div>
 
               <SettingRow label="Color Model">
-                <select
+                <GlassSelect
                   value={colorTier}
-                  onChange={(e) => setColorTier(e.target.value)}
+                  onValueChange={setColorTier}
                   data-testid="janai-auto-color-tier"
-                  className="liquid-select w-full rounded-xl px-3 py-2 text-[12px]"
-                >
-                  <option value="fdat_m">FDAT-M V3 (Balanced • {autoScale})</option>
-                  <option value="fdat_xl">FDAT-XL V3 (Max Detail • 4x)</option>
-                  <option value="span">SPAN-S V3 (Ultra Fast • 2x)</option>
-                </select>
+                  label="Color Model"
+                  items={[
+                    { value: "fdat_m", label: `FDAT-M V3 (Balanced • ${autoScale})` },
+                    { value: "fdat_xl", label: "FDAT-XL V3 (Max Detail • 4x)" },
+                    { value: "span", label: "SPAN-S V3 (Ultra Fast • 2x)" },
+                  ]}
+                />
               </SettingRow>
 
               <SettingRow label="Color Style">
-                <select
+                <GlassSelect
                   value={colorDenoiseMode}
-                  onChange={(e) => setColorDenoiseMode(e.target.value)}
-                  className="liquid-select w-full rounded-xl px-3 py-2 text-[12px]"
-                >
-                  <option value="auto">Auto (JPG/WebP→Denoise • PNG→Detail)</option>
-                  <option value="detail">Always V3 Detail (Clean Digital Art)</option>
-                  <option value="denoise">Always V3 Denoise (Halftone / Compression)</option>
-                </select>
+                  onValueChange={setColorDenoiseMode}
+                  label="Color Style"
+                  items={[
+                    { value: "auto", label: "Auto (JPG/WebP→Denoise • PNG→Detail)" },
+                    { value: "detail", label: "Always V3 Detail (Clean Digital Art)" },
+                    { value: "denoise", label: "Always V3 Denoise (Halftone / Compression)" },
+                  ]}
+                />
               </SettingRow>
 
               {installedJanaiCount === 0 && (
                 <div className="rounded-xl bg-amber-500/12 border border-amber-400/25 p-2.5 flex items-center justify-between gap-2 text-[11px] text-amber-200">
                   <span>0 / {janaiModels.length} JaNai models downloaded yet.</span>
                   {onOpenModelManager && (
-                    <button
-                      type="button"
-                      onClick={onOpenModelManager}
-                      className="liquid-pill-btn rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold text-white shrink-0 cursor-pointer"
-                    >
+                    <Button size="sm" variant="glass" onClick={onOpenModelManager} className="shrink-0">
                       Download Packs
-                    </button>
+                    </Button>
                   )}
                 </div>
               )}
@@ -470,31 +501,20 @@ export default function JanaiWorkspace({
               {!editingWf ? (
                 <>
                   <SettingRow label="Workflow">
-                    <select
+                    <GlassSelect
                       value={activeWorkflow.id}
-                      onChange={(e) => setSelectedWfId(e.target.value)}
+                      onValueChange={setSelectedWfId}
                       data-testid="janai-workflow-select"
-                      className="liquid-select w-full rounded-xl px-3 py-2 text-[12px] font-medium"
-                    >
-                      {builtinWorkflows.length > 0 && (
-                        <optgroup label="Built-in Presets">
-                          {builtinWorkflows.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {customWorkflows.length > 0 && (
-                        <optgroup label="Saved Custom Workflows">
-                          {customWorkflows.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.name}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
+                      label="Workflow"
+                      groups={[
+                        ...(builtinWorkflows.length > 0
+                          ? [{ label: "Built-in Presets", options: builtinWorkflows.map((w) => ({ value: w.id, label: w.name })) }]
+                          : []),
+                        ...(customWorkflows.length > 0
+                          ? [{ label: "Saved Custom Workflows", options: customWorkflows.map((w) => ({ value: w.id, label: w.name })) }]
+                          : []),
+                      ]}
+                    />
                   </SettingRow>
 
                   <div className="rounded-xl bg-black/30 border border-white/10 p-2.5 space-y-2 text-[11.5px]">
@@ -502,37 +522,41 @@ export default function JanaiWorkspace({
                       {activeWorkflow.description || "Custom B&W + Color model chain"}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
+                        variant="glass"
+                        icon={<Plus />}
                         onClick={startNewWorkflow}
                         data-testid="janai-new-workflow-btn"
-                        className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] font-semibold text-white flex items-center gap-1 cursor-pointer"
                       >
-                        <Plus className="w-3 h-3" /> New Workflow
-                      </button>
-                      <button
-                        type="button"
+                        New Workflow
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="glass"
+                        icon={<Copy />}
                         onClick={duplicateActiveWorkflow}
-                        className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] font-semibold text-white/80 flex items-center gap-1 cursor-pointer"
                       >
-                        <Copy className="w-3 h-3" /> {activeWorkflow.builtin ? "Clone & Edit" : "Duplicate"}
-                      </button>
+                        {activeWorkflow.builtin ? "Clone & Edit" : "Duplicate"}
+                      </Button>
                       {!activeWorkflow.builtin && (
                         <>
-                          <button
-                            type="button"
+                          <Button
+                            size="sm"
+                            variant="glass"
                             onClick={() => setEditingWf({ ...activeWorkflow })}
-                            className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-hover)] cursor-pointer"
                           >
                             Edit
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="glass"
+                            destructive
+                            icon={<Trash2 />}
                             onClick={() => deleteCustomWorkflow(activeWorkflow.id)}
-                            className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 flex items-center gap-1 cursor-pointer"
                           >
-                            <Trash2 className="w-3 h-3" /> Delete
-                          </button>
+                            Delete
+                          </Button>
                         </>
                       )}
                     </div>
@@ -543,83 +567,73 @@ export default function JanaiWorkspace({
                 <div className="rounded-xl bg-black/35 border border-white/15 p-3 space-y-2.5" data-testid="janai-workflow-editor">
                   <div className="flex items-center justify-between">
                     <span className="text-[12px] font-bold text-[var(--accent-hover)]">Custom Workflow Builder</span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingWf(null)}
-                      className="text-[11px] text-white/60 hover:text-white cursor-pointer"
-                    >
+                    <Button size="sm" variant="glass" onClick={() => setEditingWf(null)}>
                       Cancel
-                    </button>
+                    </Button>
                   </div>
 
                   <SettingRow label="Name">
-                    <input
-                      type="text"
+                    <GlassInput
                       value={editingWf.name}
                       onChange={(e) => setEditingWf((p) => ({ ...p, name: e.target.value }))}
-                      className="liquid-input w-full rounded-xl px-2.5 py-1.5 text-[12px]"
+                      label="Workflow name"
                     />
                   </SettingRow>
 
                   <SettingRow label="B&W Manga">
-                    <select
+                    <GlassSelect
                       value={editingWf.grayscale_strategy}
-                      onChange={(e) => setEditingWf((p) => ({ ...p, grayscale_strategy: e.target.value }))}
-                      className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                    >
-                      <option value="auto_tier">Auto Height Tier (1200p–2048p)</option>
-                      <option value="specific">Use Specific Fixed Model</option>
-                    </select>
+                      onValueChange={(v) => setEditingWf((p) => ({ ...p, grayscale_strategy: v }))}
+                      label="B&W Manga Strategy"
+                      items={[
+                        { value: "auto_tier", label: "Auto Height Tier (1200p–2048p)" },
+                        { value: "specific", label: "Use Specific Fixed Model" },
+                      ]}
+                    />
                   </SettingRow>
 
                   {editingWf.grayscale_strategy === "auto_tier" ? (
                     <SettingRow label="B&W Scale">
-                      <select
+                      <GlassSelect
                         value={editingWf.grayscale_scale === "4x" ? "4x" : "2x"}
-                        onChange={(e) => setEditingWf((p) => ({ ...p, grayscale_scale: e.target.value }))}
-                        className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                      >
-                        <option value="2x">2x (Auto 1200p–2048p Tier)</option>
-                        <option value="4x">4x (Auto 1200p–2048p Tier)</option>
-                      </select>
+                        onValueChange={(v) => setEditingWf((p) => ({ ...p, grayscale_scale: v }))}
+                        label="B&W Scale"
+                        items={[
+                          { value: "2x", label: "2x (Auto 1200p–2048p Tier)" },
+                          { value: "4x", label: "4x (Auto 1200p–2048p Tier)" },
+                        ]}
+                      />
                     </SettingRow>
                   ) : (
                     <SettingRow label="B&W Model">
-                      <select
+                      <GlassSelect
                         value={editingWf.grayscale_model_id}
-                        onChange={(e) => setEditingWf((p) => ({ ...p, grayscale_model_id: e.target.value }))}
-                        className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                      >
-                        {janaiModels.map((m) => (
-                          <option key={m.id} value={m.id}>{m.label}</option>
-                        ))}
-                      </select>
+                        onValueChange={(v) => setEditingWf((p) => ({ ...p, grayscale_model_id: v }))}
+                        label="B&W Model"
+                        items={janaiModels.map((m) => ({ value: m.id, label: m.label }))}
+                      />
                     </SettingRow>
                   )}
 
                   <SettingRow label="B&W Chain 2">
-                    <select
+                    <GlassSelect
                       value={editingWf.grayscale_chain_id || ""}
-                      onChange={(e) => setEditingWf((p) => ({ ...p, grayscale_chain_id: e.target.value }))}
-                      className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                    >
-                      <option value="">None (Single Pass)</option>
-                      {janaiModels.map((m) => (
-                        <option key={m.id} value={m.id}>+ {m.label}</option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => setEditingWf((p) => ({ ...p, grayscale_chain_id: v }))}
+                      label="B&W Chain 2"
+                      items={[
+                        { value: "", label: "None (Single Pass)" },
+                        ...janaiModels.map((m) => ({ value: m.id, label: `+ ${m.label}` })),
+                      ]}
+                    />
                   </SettingRow>
 
                   <SettingRow label="Color Model">
-                    <select
+                    <GlassSelect
                       value={editingWf.color_model_id}
-                      onChange={(e) => setEditingWf((p) => ({ ...p, color_model_id: e.target.value }))}
-                      className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                    >
-                      {janaiModels.map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => setEditingWf((p) => ({ ...p, color_model_id: v }))}
+                      label="Color Model"
+                      items={janaiModels.map((m) => ({ value: m.id, label: m.label }))}
+                    />
                   </SettingRow>
 
                   <GlassSwitch
@@ -631,40 +645,37 @@ export default function JanaiWorkspace({
 
                   {editingWf.color_auto_denoise !== false && (
                     <SettingRow label="Color Denoise">
-                      <select
+                      <GlassSelect
                         value={editingWf.color_denoise_model_id}
-                        onChange={(e) => setEditingWf((p) => ({ ...p, color_denoise_model_id: e.target.value }))}
-                        className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                      >
-                        {janaiModels.map((m) => (
-                          <option key={m.id} value={m.id}>{m.label}</option>
-                        ))}
-                      </select>
+                        onValueChange={(v) => setEditingWf((p) => ({ ...p, color_denoise_model_id: v }))}
+                        label="Color Denoise Model"
+                        items={janaiModels.map((m) => ({ value: m.id, label: m.label }))}
+                      />
                     </SettingRow>
                   )}
 
                   <SettingRow label="Color Chain 2">
-                    <select
+                    <GlassSelect
                       value={editingWf.color_chain_id || ""}
-                      onChange={(e) => setEditingWf((p) => ({ ...p, color_chain_id: e.target.value }))}
-                      className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[11.5px]"
-                    >
-                      <option value="">None (Single Pass)</option>
-                      {janaiModels.map((m) => (
-                        <option key={m.id} value={m.id}>+ {m.label}</option>
-                      ))}
-                    </select>
+                      onValueChange={(v) => setEditingWf((p) => ({ ...p, color_chain_id: v }))}
+                      label="Color Chain 2"
+                      items={[
+                        { value: "", label: "None (Single Pass)" },
+                        ...janaiModels.map((m) => ({ value: m.id, label: `+ ${m.label}` })),
+                      ]}
+                    />
                   </SettingRow>
 
-                  <button
-                    type="button"
+                  <Button
+                    variant="filled"
+                    size="md"
+                    icon={<Save />}
                     onClick={saveDraftWorkflow}
                     data-testid="janai-save-workflow-btn"
-                    className="liquid-hero-btn w-full rounded-xl py-1.5 text-[12px] font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Save Custom Workflow</span>
-                  </button>
+                    Save Custom Workflow
+                  </Button>
                 </div>
               )}
             </div>
@@ -674,33 +685,26 @@ export default function JanaiWorkspace({
           {mode === "single" && (
             <div className="space-y-2.5 pt-1">
               <SettingRow label="Model Family">
-                <select
+                <GlassSelect
                   value={family}
-                  onChange={(e) => setFamily(e.target.value)}
+                  onValueChange={setFamily}
                   data-testid="janai-family-select"
-                  className="liquid-select w-full rounded-xl px-3 py-2 text-[12px] sm:text-[12.5px] font-medium"
-                >
-                  {FAMILIES.map((f) => (
-                    <option key={f.value} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                  label="Model Family"
+                  items={FAMILIES}
+                />
               </SettingRow>
 
               <SettingRow label="Model Variant">
-                <select
+                <GlassSelect
                   value={selectedMeta?.id || modelId}
-                  onChange={(e) => setModelId(e.target.value)}
+                  onValueChange={setModelId}
                   data-testid="janai-model-select"
-                  className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-                >
-                  {familyModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.scale}x • {m.installed ? (m.source === "local" ? "Local" : "Ready") : `${m.size_mb} MB`})
-                    </option>
-                  ))}
-                </select>
+                  label="Model Variant"
+                  items={familyModels.map((m) => ({
+                    value: m.id,
+                    label: `${m.label} (${m.scale}x • ${m.installed ? (m.source === "local" ? "Local" : "Ready") : `${m.size_mb} MB`})`,
+                  }))}
+                />
               </SettingRow>
 
               {selectedMeta && (
@@ -736,34 +740,22 @@ export default function JanaiWorkspace({
                             <span>{prog?.detail || "Downloading..."}</span>
                             <span className="tabular-nums font-bold">{prog?.percent || 0}%</span>
                           </div>
-                          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                            <div
-                              style={{
-                                width: `${Math.max(4, prog?.percent || 0)}%`,
-                                background: "linear-gradient(90deg, var(--accent), var(--accent-hover))",
-                              }}
-                              className="h-full rounded-full transition-all duration-150"
-                            />
-                          </div>
+                          <Progress value={prog?.percent || 0} max={100} aria-label="Download progress" />
                         </div>
                       )}
-                      <button
-                        type="button"
+                      <Button
+                        variant="filled"
+                        size="sm"
+                        loading={isDownloadingSingle}
                         disabled={isDownloadingSingle}
+                        icon={isDownloadingSingle ? undefined : <Download />}
                         onClick={() => onInstallModel(selectedMeta.id)}
-                        className="liquid-hero-btn w-full rounded-xl py-1.5 text-[11.5px] font-semibold text-white flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="w-full"
                       >
-                        {isDownloadingSingle ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {isDownloadingSingle
-                            ? "Downloading from GitHub..."
-                            : `Download Model (${selectedMeta.size_mb} MB)`}
-                        </span>
-                      </button>
+                        {isDownloadingSingle
+                          ? "Downloading from GitHub..."
+                          : `Download Model (${selectedMeta.size_mb} MB)`}
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -783,7 +775,7 @@ export default function JanaiWorkspace({
                   className="font-bold text-white/90 hover:text-[var(--accent-hover)] flex items-center gap-1.5 cursor-pointer text-left min-w-0"
                 >
                   {analyzing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-hover)] shrink-0" />
+                    <Spinner size="sm" aria-label="Analyzing queue" />
                   ) : (
                     <span className="w-6 h-6 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex items-center justify-center shrink-0">
                       <Eye className="w-3.5 h-3.5 text-[var(--accent-hover)]" />
@@ -795,26 +787,17 @@ export default function JanaiWorkspace({
                       : `Queue Routing (${routeSummary.grayCount} B&W • ${routeSummary.colorCount} Color)`}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setRoutingModalOpen(true)}
-                  className="liquid-pill-btn rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold text-[var(--accent-hover)] flex items-center gap-1 shrink-0 cursor-pointer"
-                >
-                  <Eye className="w-3 h-3" />
-                  <span>Details</span>
-                </button>
+                <Button size="sm" icon={<Eye />} onClick={() => setRoutingModalOpen(true)}>
+                  Details
+                </Button>
               </div>
 
               {routeError && (
                 <div className="rounded-lg bg-rose-500/15 border border-rose-400/30 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center justify-between gap-2">
                   <span className="truncate">{routeError}</span>
-                  <button
-                    type="button"
-                    onClick={runRouteAnalysis}
-                    className="text-[10.5px] font-bold underline shrink-0 cursor-pointer"
-                  >
+                  <Button size="sm" onClick={runRouteAnalysis} className="shrink-0">
                     Retry
-                  </button>
+                  </Button>
                 </div>
               )}
 
@@ -909,36 +892,23 @@ export default function JanaiWorkspace({
                           <span className="truncate">{mid}</span>
                           <span className="shrink-0 tabular-nums font-bold">{p?.percent || 0}%</span>
                         </div>
-                        <div className="h-1 rounded-full bg-white/10 overflow-hidden">
-                          <div
-                            style={{
-                              width: `${Math.max(4, p?.percent || 0)}%`,
-                              background: "linear-gradient(90deg, var(--accent), var(--accent-hover))",
-                            }}
-                            className="h-full rounded-full transition-all duration-150"
-                          />
-                        </div>
+                        <Progress aria-label={`Download ${mid}`} value={p?.percent || 0} max={100} />
                       </div>
                     );
                   })}
                   {onInstallModel && (
-                    <button
-                      type="button"
-                      disabled={activeMissingDownloads.length > 0}
+                    <Button
+                      size="sm"
+                      variant="filled"
+                      loading={activeMissingDownloads.length > 0}
+                      icon={<Download />}
                       onClick={() => missingFromReport.forEach((mid) => onInstallModel(mid))}
-                      className="liquid-hero-btn w-full rounded-lg py-1 text-[11px] font-semibold text-white flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                      className="w-full"
                     >
-                      {activeMissingDownloads.length > 0 ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Download className="w-3 h-3" />
-                      )}
-                      <span>
-                        {activeMissingDownloads.length > 0
-                          ? `Downloading (${activeMissingDownloads.length} active)...`
-                          : `Download Missing Models (${missingFromReport.length})`}
-                      </span>
-                    </button>
+                      {activeMissingDownloads.length > 0
+                        ? `Downloading (${activeMissingDownloads.length} active)...`
+                        : `Download Missing Models (${missingFromReport.length})`}
+                    </Button>
                   )}
                 </div>
               )}
@@ -946,97 +916,98 @@ export default function JanaiWorkspace({
           )}
 
           <SettingRow label="Post-Resize / Fit" hint="Optional LANCZOS fit">
-            <select
+            <GlassSelect
+              label="Post-Resize / Fit"
               value={postResizeMode}
-              onChange={(e) => setPostResizeMode(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="Native">Native Full Scale</option>
-              <option value="50% SSAA">50% SSAA (Crisp Anti-Aliased)</option>
-              <option value="2160p Height Fit">2160p Height Fit (4K Manga Reader)</option>
-              <option value="3200p Height Fit">3200p Height Fit (Hi-Res Reader)</option>
-              <option value="4096p Height Fit">4096p Height Fit (Archival Cap)</option>
-              <option value="1920px Max Width">1920px Max Width (1080p Fit)</option>
-              <option value="2560px Max Width">2560px Max Width (1440p Fit)</option>
-              <option value="3840px Max Width">3840px Max Width (4K Fit)</option>
-            </select>
+              onValueChange={setPostResizeMode}
+              items={[
+                { value: "Native", label: "Native Full Scale" },
+                { value: "50% SSAA", label: "50% SSAA (Crisp Anti-Aliased)" },
+                { value: "2160p Height Fit", label: "2160p Height Fit (4K Manga Reader)" },
+                { value: "3200p Height Fit", label: "3200p Height Fit (Hi-Res Reader)" },
+                { value: "4096p Height Fit", label: "4096p Height Fit (Archival Cap)" },
+                { value: "1920px Max Width", label: "1920px Max Width (1080p Fit)" },
+                { value: "2560px Max Width", label: "2560px Max Width (1440p Fit)" },
+                { value: "3840px Max Width", label: "3840px Max Width (4K Fit)" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
         <GlassCard title="Output Encoding">
           <SettingRow label="Output Format">
-            <select
+            <GlassSelect
+              label="Output Format"
               value={outputFormat}
-              onChange={(e) => setOutputFormat(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="Keep Original">Keep Original Format</option>
-              <option value="PNG">PNG</option>
-              <option value="JPG">JPG</option>
-              <option value="WEBP">WEBP</option>
-            </select>
+              onValueChange={setOutputFormat}
+              items={[
+                { value: "Keep Original", label: "Keep Original Format" },
+                { value: "PNG", label: "PNG" },
+                { value: "JPG", label: "JPG" },
+                { value: "WEBP", label: "WEBP" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
         <CollapsibleGlassCard title="Vulkan NCNN, Tiling & Naming" defaultOpen={false}>
           <SettingRow label="Custom Suffix">
-            <input
-              type="text"
+            <GlassInput
+              label="Custom Suffix"
               placeholder={`Default (_janai${previewScaleLabel})`}
               value={customSuffix}
-              onChange={(e) => setCustomSuffix(e.target.value)}
-              className="liquid-input w-full rounded-xl px-3 py-1.5 text-[12px]"
+              onValueChange={setCustomSuffix}
             />
           </SettingRow>
 
           <SettingRow label="If File Exists">
-            <select
+            <GlassSelect
+              label="Conflict Policy"
               value={conflictPolicy}
-              onChange={(e) => setConflictPolicy(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="overwrite">Overwrite existing</option>
-              <option value="skip">Skip existing</option>
-              <option value="rename">Auto-rename (_1, _2)</option>
-            </select>
+              onValueChange={setConflictPolicy}
+              items={[
+                { value: "overwrite", label: "Overwrite existing" },
+                { value: "skip", label: "Skip existing" },
+                { value: "rename", label: "Auto-rename (_1, _2)" },
+              ]}
+            />
           </SettingRow>
 
           <SettingRow label="VRAM Tile Size" hint="Prevents GPU OOM">
-            <select
+            <GlassSelect
+              label="VRAM Tile Size"
               value={tileSize}
-              onChange={(e) => setTileSize(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="Auto (0)">Auto (Smart Tiling)</option>
-              <option value="128">128px Tiles (Low VRAM)</option>
-              <option value="256">256px Tiles (Balanced)</option>
-              <option value="384">384px Tiles (8GB+ VRAM)</option>
-              <option value="512">512px Tiles (High VRAM)</option>
-              <option value="full">No Tiling (Full Frame)</option>
-            </select>
+              onValueChange={setTileSize}
+              items={[
+                { value: "Auto (0)", label: "Auto (Smart Tiling)" },
+                { value: "128", label: "128px Tiles (Low VRAM)" },
+                { value: "256", label: "256px Tiles (Balanced)" },
+                { value: "384", label: "384px Tiles (8GB+ VRAM)" },
+                { value: "512", label: "512px Tiles (High VRAM)" },
+                { value: "full", label: "No Tiling (Full Frame)" },
+              ]}
+            />
           </SettingRow>
 
           <SettingRow label="Compute GPU">
-            <select
+            <GlassSelect
+              label="Compute GPU"
               value={gpuId}
-              onChange={(e) => setGpuId(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="auto">Auto (Best Vulkan GPU)</option>
-              {(bootstrap?.gpus || []).map((g, idx) => (
-                <option key={g} value={String(idx)}>
-                  GPU {idx}: {g}
-                </option>
-              ))}
-              <option value="-1">CPU Fallback (-1)</option>
-            </select>
+              onValueChange={setGpuId}
+              items={deviceItems}
+            />
           </SettingRow>
 
           <GlassSwitch
-            checked={useFp16}
+            checked={useFp16 && !isCpuMode}
+            disabled={isCpuMode}
             onChange={setUseFp16}
             label="FP16 Vulkan Compute"
-            sublabel="2x faster on modern GPUs; auto-falls back to FP32"
+            sublabel={
+              isCpuMode
+                ? "Disabled automatically on CPU — runs full FP32 accuracy"
+                : "2x faster on modern GPUs; auto-falls back to FP32"
+            }
           />
         </CollapsibleGlassCard>
       </div>
@@ -1048,24 +1019,24 @@ export default function JanaiWorkspace({
         </div>
       )}
 
-      <button
-        type="button"
+      <Button
+        variant="filled"
+        size="lg"
+        loading={isBusy}
+        icon={<Sparkles />}
         disabled={!canLaunch}
         onClick={handleLaunch}
         data-testid="janai-launch-btn"
-        className="liquid-hero-btn w-full rounded-2xl py-3 text-[14px] font-bold text-white flex items-center justify-center gap-2 cursor-pointer shrink-0"
+        className="w-full shrink-0"
       >
-        <Sparkles className="w-4 h-4" />
-        <span>
-          {isBusy
-            ? "Processing..."
-            : mode === "single" && !isSingleReady
-            ? "Download Model First"
-            : missingFromReport.length > 0
-            ? "Download Missing Models"
-            : `Run ${mode === "auto" ? "Auto Detect" : mode === "workflow" ? "Workflow" : "Upscale"} (${selectedCount || 0})`}
-        </span>
-      </button>
+        {isBusy
+          ? "Processing..."
+          : mode === "single" && !isSingleReady
+          ? "Download Model First"
+          : missingFromReport.length > 0
+          ? "Download Missing Models"
+          : `Run ${mode === "auto" ? "Auto Detect" : mode === "workflow" ? "Workflow" : "Upscale"} (${selectedCount || 0})`}
+      </Button>
 
       <QueueRoutingModal
         open={routingModalOpen}
@@ -1082,6 +1053,6 @@ export default function JanaiWorkspace({
         onRefresh={runRouteAnalysis}
         onInstallModel={onInstallModel}
       />
-    </div>
+    </GlassPanel>
   );
 }

@@ -652,7 +652,7 @@
 
   function applyReleaseData(rel) {
     if (!rel) return;
-    const tag = rel.tag_name || "7.5";
+    const tag = rel.tag_name || "7.6";
     const verBadge = document.getElementById("releaseBadge");
     const heroEyebrow = document.getElementById("heroEyebrow");
     if (verBadge) verBadge.textContent = `v${tag.replace(/^v/, "")}`;
@@ -708,7 +708,7 @@
         sessionStorage.setItem(REL_CACHE_KEY, JSON.stringify({ ts: Date.now(), rel }));
       } catch (_) {}
     } catch (_) {
-      // Static v7.5 URLs remain active on offline/rate-limited clients.
+      // Static v7.6 URLs remain active on offline/rate-limited clients.
     } finally {
       clearTimeout(timer);
     }

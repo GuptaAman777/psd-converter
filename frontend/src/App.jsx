@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Cpu, CheckCircle2, XCircle, X } from "lucide-react";
+import { Cpu, CheckCircle2, XCircle } from "lucide-react";
 
 import {
   apiDelete,
@@ -24,6 +24,7 @@ import SettingsWorkspace from "./components/SettingsWorkspace";
 import ProgressHud from "./components/ProgressHud";
 import { CompareModal, QuickPreviewModal } from "./components/CompareModal";
 import ModelManagerModal from "./components/ModelManagerModal";
+import { Modal, Button, GlassSlider, SegmentedControl } from "./components/GlassPrimitives";
 
 function emptyWorkspaceQueue() {
   return { items: [], selectedMap: {}, outputDir: "", autoOpen: false };
@@ -103,13 +104,23 @@ export default function App() {
 
   // Initial load from FastAPI backend
   useEffect(() => {
+    applyThemeCssVars("Blue (Default)", {});
     apiGet("/api/bootstrap")
       .then((data) => {
         setBootstrap(data);
-        const theme = data.current_theme || "Blue (Default)";
+        const theme =
+          data.settings?.theme === "Custom"
+            ? "Custom"
+            : data.current_theme || data.settings?.theme || "Blue (Default)";
         setActiveTheme(theme);
-        applyThemeCssVars(theme);
+        applyThemeCssVars(theme, data.settings || {});
         setLogs(data.logs || []);
+        const initCpu =
+          data.settings?.compute_device === "cpu" || !data.vulkan_support;
+        setJanaiPrefs((prev) => ({
+          ...prev,
+          gpuId: initCpu ? "-1" : "auto",
+        }));
       })
       .catch((err) => setErrorAlert(`Backend connection failed: ${err.message}`));
   }, []);
@@ -361,7 +372,9 @@ export default function App() {
 
   const handleChangeTheme = async (themeName) => {
     setActiveTheme(themeName);
-    applyThemeCssVars(themeName);
+    const mergedSettings = { ...(bootstrap?.settings || {}), theme: themeName };
+    applyThemeCssVars(themeName, mergedSettings);
+    setBootstrap((prev) => (prev ? { ...prev, current_theme: themeName, settings: mergedSettings } : prev));
     try {
       await apiPost("/api/settings", { settings: { theme: themeName } });
     } catch {
@@ -370,6 +383,9 @@ export default function App() {
   };
 
   const handleSaveSettings = async (patch) => {
+    const mergedSettings = { ...(bootstrap?.settings || {}), ...patch };
+    applyThemeCssVars(activeTheme, mergedSettings);
+    setBootstrap((prev) => (prev ? { ...prev, settings: mergedSettings } : prev));
     try {
       const res = await apiPost("/api/settings", { settings: patch });
       setBootstrap((prev) => (prev ? { ...prev, settings: res.settings } : prev));
@@ -378,13 +394,59 @@ export default function App() {
     }
   };
 
+  const computeDevice =
+    bootstrap?.settings?.compute_device === "cpu" || !bootstrap?.vulkan_support
+      ? "cpu"
+      : "gpu";
+  const maxCpuCores = Math.max(1, Number(bootstrap?.cpu_info?.cores || 4));
+  const [localCpuThreads, setLocalCpuThreads] = useState(0);
+  const cpuThreadTimerRef = useRef(null);
+
+  useEffect(() => {
+    const savedThreads = Number(bootstrap?.settings?.cpu_threads ?? 0);
+    if (Number.isFinite(savedThreads)) {
+      setLocalCpuThreads(Math.max(0, Math.min(maxCpuCores, savedThreads)));
+    }
+  }, [bootstrap?.settings?.cpu_threads, maxCpuCores]);
+
+  useEffect(() => {
+    return () => {
+      if (cpuThreadTimerRef.current) clearTimeout(cpuThreadTimerRef.current);
+    };
+  }, []);
+
   const gpuShortLabel = useMemo(() => {
     const gpus = bootstrap?.gpus || [];
     if (gpus.length && bootstrap?.vulkan_support) {
       return gpus[0].replace("AMD Radeon ", "").replace("NVIDIA GeForce ", "").trim();
     }
-    return bootstrap?.vulkan_support ? "Vulkan GPU Ready" : "CPU Compute";
+    return "No Vulkan GPU";
   }, [bootstrap]);
+
+  const cpuShortLabel = bootstrap?.cpu_info?.short_name || "CPU";
+  const hardwareDockLabel = computeDevice === "cpu" ? cpuShortLabel : gpuShortLabel;
+
+  const handleSelectComputeDevice = (mode) => {
+    const target = mode === "cpu" || !bootstrap?.vulkan_support ? "cpu" : "gpu";
+    handleSaveSettings({ compute_device: target });
+    setJanaiPrefs((prev) => ({
+      ...prev,
+      gpuId: target === "cpu" ? "-1" : "auto",
+    }));
+  };
+
+  const handleChangeCpuThreads = (nextVal, immediate = false) => {
+    const clamped = Math.max(0, Math.min(maxCpuCores, Math.round(Number(nextVal) || 0)));
+    setLocalCpuThreads(clamped);
+    if (cpuThreadTimerRef.current) clearTimeout(cpuThreadTimerRef.current);
+    if (immediate) {
+      handleSaveSettings({ cpu_threads: clamped });
+    } else {
+      cpuThreadTimerRef.current = setTimeout(() => {
+        handleSaveSettings({ cpu_threads: clamped });
+      }, 220);
+    }
+  };
 
   const currentQ = queues[activeTab];
   const currentSelectedCount = currentQ
@@ -420,13 +482,16 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden relative">
-      <LiquidBackdrop />
+      <LiquidBackdrop liquidGlass={bootstrap?.settings?.ui_liquid_glass === true} />
 
       <FloatingDock
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        version={bootstrap?.version || "7.5"}
-        gpuLabel={gpuShortLabel}
+        version={bootstrap?.version || "7.6"}
+        gpuLabel={hardwareDockLabel}
+        computeDevice={computeDevice}
+        cpuThreads={localCpuThreads}
+        cpuCores={maxCpuCores}
         vulkanOk={Boolean(bootstrap?.vulkan_support)}
         hasComparePairs={compareBatches.some((b) => b.pairs.length > 0)}
         onOpenCompare={() => {
@@ -667,7 +732,10 @@ export default function App() {
         activeJob={activeJob}
         completion={completion}
         errorAlert={errorAlert}
-        liquidGlass={bootstrap?.settings?.progress_liquid_glass !== false}
+        liquidGlass={
+          bootstrap?.settings?.ui_liquid_glass === true &&
+          bootstrap?.settings?.progress_liquid_glass !== false
+        }
         onCancel={handleCancelJob}
         onOpenFolder={openFolderInOS}
         onCompare={(pairs, meta) => {
@@ -767,69 +835,174 @@ export default function App() {
         }}
       />
 
-      {/* Hardware Diagnostics Modal */}
-      <AnimatePresence>
-        {gpuModalOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setGpuModalOpen(false)}
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xl flex items-center justify-center p-6"
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="liquid-dock rounded-3xl w-full max-w-lg p-6 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Cpu className="w-5 h-5 text-[var(--accent-hover)]" />
-                  <span className="text-[16px] font-bold text-white">Vulkan Compute & AI Engines</span>
+      {/* Compute Hardware Switcher & AI Engines Modal */}
+      <Modal
+        open={gpuModalOpen}
+        onOpenChange={setGpuModalOpen}
+        size="md"
+        data-testid="compute-device-modal"
+        title="Compute Device & AI Engines"
+        closeButton
+        footer={
+          <Button variant="filled" onClick={() => setGpuModalOpen(false)}>
+            Done
+          </Button>
+        }
+        style={{
+          "--lg-modal-width": "min(94vw, 38rem)",
+        }}
+      >
+        <div className="space-y-4">
+          <div className="flex flex-col items-center gap-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-white/55">
+              Select Active Compute Backend
+            </div>
+            <SegmentedControl
+              aria-label="Compute backend switcher"
+              size="lg"
+              value={computeDevice}
+              onValueChange={handleSelectComputeDevice}
+              items={[
+                { value: "gpu", label: gpuShortLabel },
+                { value: "cpu", label: cpuShortLabel },
+              ]}
+              style={{
+                "--lg-tab-width": "clamp(155px, 24vw, 220px)",
+                "--lg-thumb-inset": "2px",
+                "--lg-lens-grow-x": "10px",
+                "--lg-lens-grow-y": "6px",
+              }}
+            />
+          </div>
+
+          {computeDevice === "gpu" ? (
+            <div className="rounded-2xl bg-[var(--lg-within,rgba(255,255,255,0.05))] border border-white/10 p-3.5 space-y-2 text-[12.5px]">
+              <div className="font-semibold text-white/90 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-emerald-400" />
+                  <span>Detected Physical Vulkan GPUs:</span>
+                </span>
+                <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  GPU Mode Active
+                </span>
+              </div>
+              {(bootstrap?.gpus || []).length > 0 && bootstrap?.vulkan_support ? (
+                bootstrap.gpus.map((g, i) => (
+                  <div key={g} className="text-emerald-300 font-medium">
+                    • GPU {i}: {g}
+                  </div>
+                ))
+              ) : (
+                <div className="text-amber-300">
+                  No discrete Vulkan GPU reported — switch to {cpuShortLabel} CPU compute.
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setGpuModalOpen(false)}
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="rounded-2xl bg-black/35 border border-white/10 p-3.5 space-y-2 text-[12.5px]">
-                <div className="font-semibold text-white/85">Detected Physical GPUs:</div>
-                {(bootstrap?.gpus || []).length > 0 ? (
-                  bootstrap.gpus.map((g, i) => (
-                    <div key={g} className="text-emerald-300 font-medium">
-                      • GPU {i}: {g}
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-[var(--lg-within,rgba(255,255,255,0.05))] border border-white/10 p-3.5 space-y-3 text-[12.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-white truncate flex items-center gap-2">
+                      <Cpu className="w-4 h-4 text-sky-400 shrink-0" />
+                      <span className="truncate">{bootstrap?.cpu_info?.name || cpuShortLabel}</span>
                     </div>
-                  ))
-                ) : (
-                  <div className="text-amber-300">No discrete Vulkan GPU reported (CPU -1 fallback enabled)</div>
-                )}
+                    <div className="text-[11px] text-white/55 mt-0.5">
+                      {maxCpuCores} Logical Cores available on this system
+                    </div>
+                  </div>
+                  <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30 shrink-0">
+                    CPU Mode Active
+                  </span>
+                </div>
+
+                <div className="pt-2.5 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-white/85">
+                      Assign CPU Cores
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        data-testid="cpu-threads-badge"
+                        className="text-[11.5px] font-mono font-bold text-sky-300 px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/25 tabular-nums"
+                      >
+                        {localCpuThreads === 0
+                          ? `Auto (All ${maxCpuCores})`
+                          : `${localCpuThreads} / ${maxCpuCores} Cores`}
+                      </span>
+                      {localCpuThreads !== 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleChangeCpuThreads(0, true)}
+                        >
+                          Auto
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <GlassSlider
+                    label="Assign CPU Cores"
+                    min={0}
+                    max={maxCpuCores}
+                    step={1}
+                    value={localCpuThreads}
+                    onChange={(v) => handleChangeCpuThreads(v, false)}
+                  />
+                  <div className="text-[10.5px] text-white/50 leading-snug">
+                    Applies to Python NCNN CPU inference (JaNai AI &amp; Real-ESRGAN/Upscayl) and Real-CUGAN CLI `-j` threads.
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-[12px]">
-                {Object.entries(bootstrap?.tools || {}).map(([name, ok]) => (
+              <div className="rounded-2xl bg-[var(--lg-within,rgba(255,255,255,0.04))] border border-white/10 p-3 space-y-1.5 text-[11.5px]">
+                <div className="text-[10.5px] font-bold uppercase tracking-wider text-white/55 mb-1">
+                  CPU Compute Support by Model Engine
+                </div>
+                {[
+                  { name: "JaNai AI (All 22 Models)", supported: true },
+                  { name: "Real-ESRGAN / Upscayl & Packs", supported: true },
+                  { name: "Real-CUGAN (Upscaler & Denoiser)", supported: true },
+                  { name: "Waifu2x 2025", supported: false },
+                  { name: "SRMD", supported: false },
+                ].map((row) => (
                   <div
-                    key={name}
-                    className="rounded-xl bg-black/30 border border-white/10 px-3 py-2 flex items-center justify-between"
+                    key={row.name}
+                    className={`flex items-center justify-between gap-2 py-0.5 ${
+                      row.supported ? "text-white/90" : "opacity-50 text-white/60"
+                    }`}
                   >
-                    <span className="font-bold uppercase text-white/90">{name}</span>
-                    {ok ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <XCircle className="w-4 h-4 text-rose-400" />
-                    )}
+                    <span className="font-medium">{row.name}</span>
+                    <span
+                      className={`text-[10.5px] font-bold ${
+                        row.supported ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {row.supported ? "CPU Supported" : "CPU compute not supported"}
+                    </span>
                   </div>
                 ))}
               </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 text-[12px]">
+            {Object.entries(bootstrap?.tools || {}).map(([name, ok]) => (
+              <div
+                key={name}
+                className="rounded-xl bg-[var(--lg-within,rgba(255,255,255,0.05))] border border-white/10 px-3 py-2 flex items-center justify-between"
+              >
+                <span className="font-bold uppercase text-white/90">{name}</span>
+                {ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <XCircle className="w-4 h-4 text-rose-400" />
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

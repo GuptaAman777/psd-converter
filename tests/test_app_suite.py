@@ -489,6 +489,21 @@ class TestImageToolSuite(unittest.TestCase):
         bridge = DesktopBridge()
         self.assertIsNone(bridge._window)
 
+        # Verify native save_text_file prompt cancellation & file write behavior
+        self.assertEqual(bridge.save_text_file("hello", "logs.txt").get("cancelled"), True)
+        save_target = os.path.join(self.temp_dir, "exported_logs.txt")
+
+        class _MockWindow:
+            def create_file_dialog(self, *args, **kwargs):
+                return (save_target,)
+
+        bridge.bind_window(_MockWindow())
+        res_save = bridge.save_text_file("[INFO] log test\n", "imagetool_logs.txt")
+        self.assertTrue(res_save.get("saved"))
+        self.assertTrue(os.path.exists(save_target))
+        with open(save_target, encoding="utf-8") as sf:
+            self.assertEqual(sf.read(), "[INFO] log test\n")
+
         with open(
             os.path.join(PROJECT_ROOT, "frontend", "src", "components", "SettingsWorkspace.jsx"),
             encoding="utf-8",
@@ -498,6 +513,14 @@ class TestImageToolSuite(unittest.TestCase):
         self.assertIn("GuptaAman777/psd-converter", about_src)
         self.assertIn("Real-ESRGAN", about_src)
         self.assertNotIn("alvanheim", about_src.lower())
+
+        # Ensure WebView2 uses persistent storage_path & private_mode=False so
+        # EdgeChrome.clear_user_data() never hits NoneType.BrowserProcessId on close.
+        import inspect
+        from src.desktop.bridge import launch_liquid_studio
+        launch_src = inspect.getsource(launch_liquid_studio)
+        self.assertIn("private_mode=False", launch_src)
+        self.assertIn("storage_path=", launch_src)
 
     def test_22_converter_advanced_options(self):
         """Verify PDF page range, hex alpha matte, naming affixes, conflict policies, mirror folders, and Match Width."""
@@ -639,6 +662,7 @@ class TestImageToolSuite(unittest.TestCase):
         from src.server.app import create_app
         from src.utils.updater import compare_versions
 
+        self.assertEqual(compare_versions("7.6", "7.5"), 1)
         self.assertEqual(compare_versions("7.5", "7.0"), 1)
         self.assertEqual(compare_versions("7.0", "6.0"), 1)
         self.assertEqual(compare_versions("6.5", "7.0"), -1)
@@ -935,6 +959,69 @@ class TestImageToolSuite(unittest.TestCase):
         prev = client.get("/api/preview", params={"path": existing_img, "max_size": 120, "v": "123"})
         self.assertEqual(prev.status_code, 200)
         self.assertIn("no-store", prev.headers.get("cache-control", "").lower())
+
+    def test_34_cpu_compute_esr_threads_and_unsupported_guards(self):
+        """Verify CPU info detection, Real-ESRGAN Python NCNN CPU upscale with threads, and Waifu2x/SRMD CPU guards."""
+        from fastapi.testclient import TestClient
+        from src.server.app import create_app
+        from src.utils.helpers import detect_cpu_info
+        from src.core.ncnn_runner import resolve_cli_thread_spec, resolve_cpu_thread_count
+
+        cpu = detect_cpu_info()
+        self.assertTrue(cpu["name"])
+        self.assertTrue(cpu["short_name"])
+        self.assertGreaterEqual(cpu["cores"], 1)
+        self.assertEqual(resolve_cpu_thread_count(2), 2 if cpu["cores"] >= 2 else 1)
+        self.assertIn(":", resolve_cli_thread_spec("1:2:2", cpu_threads=4, is_cpu=True))
+
+        client = TestClient(create_app())
+        boot = client.get("/api/bootstrap")
+        self.assertEqual(boot.status_code, 200)
+        bjson = boot.json()
+        self.assertIn("cpu_info", bjson)
+        self.assertIn("cpu_support", bjson)
+        self.assertTrue(bjson["cpu_support"]["upscaler"]["realesr"])
+        self.assertFalse(bjson["cpu_support"]["upscaler"]["waifu2x"])
+        self.assertFalse(bjson["cpu_support"]["denoiser"]["srmd"])
+
+        # True CPU compute on Real-ESRGAN (AnimeVideo V3 2x) with 2 CPU threads
+        cpu_src = os.path.join(self.temp_dir, "cpu_src.png")
+        Image.new("RGB", (64, 64), (40, 120, 210)).save(cpu_src)
+        cpu_out = os.path.join(self.temp_dir, "cpu_esr_out")
+        t_cpu = UpscalerThread(
+            [cpu_src], cpu_out,
+            upscale_factor="2x", model="realesr", style_model="realesr-animevideov3",
+            gpu_id="-1", cpu_threads=2,
+        )
+        cpu_errs = []
+        t_cpu.error_signal.connect(lambda m, _: cpu_errs.append(m))
+        t_cpu.run()
+        self.assertEqual(cpu_errs, [])
+        self.assertTrue(os.path.exists(t_cpu.last_output_path))
+        with Image.open(t_cpu.last_output_path) as out_im:
+            self.assertEqual(out_im.size, (128, 128))
+
+        # Waifu2x & SRMD must fail cleanly with explicit unsupported message on CPU (-1), never crash
+        t_bad_w = UpscalerThread(
+            [cpu_src], os.path.join(self.temp_dir, "cpu_w_bad"),
+            upscale_factor="2x", model="waifu2x", style_model="models-cunet",
+            gpu_id="-1",
+        )
+        w_errs = []
+        t_bad_w.error_signal.connect(lambda m, _: w_errs.append(m))
+        t_bad_w.run()
+        self.assertTrue(any("does not support CPU compute" in e for e in w_errs))
+
+        t_bad_s = DenoiserThread(
+            [cpu_src], os.path.join(self.temp_dir, "cpu_s_bad"),
+            noise_level=3, engine="srmd", model="srmd",
+            gpu_id="-1",
+        )
+        s_errs = []
+        t_bad_s.error_signal.connect(lambda m, _: s_errs.append(m))
+        t_bad_s.run()
+        self.assertTrue(any("does not support CPU compute" in e for e in s_errs))
+
 
 if __name__ == "__main__":
     unittest.main()

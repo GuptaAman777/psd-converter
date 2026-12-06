@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import {
-  X, ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight,
-  SplitSquareHorizontal, Move, Trash2, AlertTriangle
+  ZoomIn, ZoomOut, RotateCcw, ChevronLeft, ChevronRight,
+  Move, Trash2, AlertTriangle
 } from "lucide-react";
 import { apiPost, previewUrl } from "../api/client";
+import { Modal, Glass, Button, Select } from "./GlassPrimitives";
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 8;
@@ -145,104 +145,68 @@ export function QuickPreviewModal({ filePath, onClose }) {
   );
 
   return (
-    <AnimatePresence>
-      {filePath && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xl flex items-center justify-center p-2 sm:p-6"
+    <Modal
+      open={Boolean(filePath)}
+      onOpenChange={(o) => !o && onClose()}
+      size="sm"
+      title={filePath ? filePath.split(/[/\\]/).pop() : "Preview"}
+      closeButton
+      action={
+        <div className="flex items-center gap-1.5">
+          <Button icon={<ZoomOut />} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
+          <span className="text-[12px] font-semibold w-12 text-center tabular-nums">
+            {Math.round(zoom * 100)}%
+          </span>
+          <Button icon={<ZoomIn />} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
+          <Button icon={<RotateCcw />} onClick={resetView} title="Reset zoom & pan" aria-label="Reset zoom" />
+        </div>
+      }
+      style={{
+        "--lg-modal-width": "min(94vw, 64rem)",
+        "--lg-modal-height": "min(90vh, 52rem)",
+      }}
+    >
+      <div
+        ref={stageRef}
+        data-testid="quick-preview-stage"
+        onPointerDown={startPan}
+        onPointerMove={movePan}
+        onPointerUp={endPan}
+        onPointerCancel={endPan}
+        onDoubleClick={resetView}
+        className={`relative h-[70vh] rounded-2xl overflow-hidden flex items-center justify-center p-4 bg-black/40 select-none touch-none ${
+          isPanning ? "cursor-grabbing" : "cursor-grab"
+        }`}
+      >
+        <div
+          data-glisse-backdrop=""
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transition: isPanning ? "none" : "transform 0.14s cubic-bezier(0.22,1,0.36,1)",
+          }}
+          className="w-full h-full flex items-center justify-center pointer-events-none"
         >
-          <motion.div
-            initial={{ scale: 0.94, opacity: 0, y: 12 }}
-            animate={{ scale: 1, opacity: 1, y: 0 }}
-            exit={{ scale: 0.94, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 360, damping: 28 }}
-            onClick={(e) => e.stopPropagation()}
-            className="liquid-dock rounded-2xl sm:rounded-3xl w-full max-w-5xl h-[92vh] sm:h-[82vh] flex flex-col overflow-hidden"
-          >
-            <div className="px-3 sm:px-5 py-2.5 sm:py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-              <div className="min-w-0">
-                <div className="text-[13px] font-bold text-white truncate">
-                  {filePath.split(/[/\\]/).pop()}
-                </div>
-                <div className="text-[11px] text-white/50 truncate">{filePath}</div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={zoomOut}
-                  title="Zoom out"
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <ZoomOut className="w-4 h-4" />
-                </button>
-                <span className="text-[12px] font-semibold w-12 text-center tabular-nums">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={zoomIn}
-                  title="Zoom in"
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <ZoomIn className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={resetView}
-                  title="Reset zoom & pan"
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center text-white hover:bg-rose-500/30 cursor-pointer ml-2"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+          {filePath && (
+            <img
+              src={previewUrl(filePath, 1800)}
+              alt="Preview"
+              draggable={false}
+              className="max-h-full max-w-full object-contain rounded-xl shadow-2xl"
+            />
+          )}
+        </div>
 
-            <div
-              ref={stageRef}
-              data-testid="quick-preview-stage"
-              onPointerDown={startPan}
-              onPointerMove={movePan}
-              onPointerUp={endPan}
-              onPointerCancel={endPan}
-              onDoubleClick={resetView}
-              className={`relative flex-1 overflow-hidden flex items-center justify-center p-4 bg-black/40 select-none touch-none ${
-                isPanning ? "cursor-grabbing" : "cursor-grab"
-              }`}
-            >
-              <div
-                style={{
-                  transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                  transition: isPanning ? "none" : "transform 0.14s cubic-bezier(0.22,1,0.36,1)",
-                }}
-                className="w-full h-full flex items-center justify-center pointer-events-none"
-              >
-                <img
-                  src={previewUrl(filePath, 1800)}
-                  alt="Preview"
-                  draggable={false}
-                  className="max-h-full max-w-full object-contain rounded-xl shadow-2xl"
-                />
-              </div>
-
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 liquid-pill-btn rounded-full px-3 py-1 text-[10.5px] text-white/75 flex items-center gap-1.5 whitespace-nowrap">
-                <Move className="w-3 h-3 text-[var(--accent-hover)]" />
-                <span>Scroll to zoom • Drag to pan • Double-click to reset</span>
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        <Glass
+          variant="clear"
+          data-glisse-refraction="off"
+          className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 text-[10.5px] text-white/90 flex items-center gap-1.5 whitespace-nowrap"
+          style={{ borderRadius: 999 }}
+        >
+          <Move className="w-3 h-3 text-[var(--accent-hover)]" />
+          <span>Scroll to zoom • Drag to pan • Double-click to reset</span>
+        </Glass>
+      </div>
+    </Modal>
   );
 }
 
@@ -336,6 +300,20 @@ export function CompareModal({
     activeKey
   );
 
+  const batchItems = useMemo(
+    () =>
+      batchList.map((b, i) => {
+        const tag = i === 0 ? "Latest" : `Batch #${batchList.length - i}`;
+        const ws = (b.workspace || "job").toUpperCase();
+        const ts = formatBatchTime(b.createdAt);
+        return {
+          value: b.id,
+          label: `${tag} • ${ws} (${b.pairs.length})${ts ? ` • ${ts}` : ""}`,
+        };
+      }),
+    [batchList]
+  );
+
   if (!open) return null;
 
   const beforeExists = current
@@ -396,212 +374,141 @@ export function CompareModal({
   const cacheBust = activeBatch?.createdAt || activeBatch?.id || "1";
 
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-2xl flex items-center justify-center p-2 sm:p-5"
-    >
-      <motion.div
-        initial={{ scale: 0.94, opacity: 0, y: 12 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.94, opacity: 0 }}
-        transition={{ type: "spring", stiffness: 360, damping: 28 }}
-        onClick={(e) => e.stopPropagation()}
-        className="liquid-dock rounded-2xl sm:rounded-3xl w-full max-w-6xl h-[92vh] sm:h-[86vh] flex flex-col overflow-hidden"
-      >
-        {/* Header */}
-        <div className="px-3 sm:px-5 py-2.5 sm:py-3.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] flex items-center justify-center border border-white/20 shrink-0">
-              <SplitSquareHorizontal className="w-4 h-4 text-[var(--accent-hover)]" />
+    <Modal
+      open={Boolean(open)}
+      onOpenChange={(o) => !o && onClose()}
+      size="sm"
+      title={
+        current
+          ? `Compare (${safeIdx + 1}/${list.length}) — ${current.before.split(/[/\\]/).pop()}`
+          : "Before / After Visual Inspector"
+      }
+      closeButton
+      action={
+        <div className="flex flex-wrap items-center gap-1.5">
+          {batchList.length > 0 && (
+            <div className="flex items-center gap-1">
+              <Select
+                aria-label="Select comparison batch"
+                data-testid="compare-batch-select"
+                items={batchItems}
+                value={activeBatch?.id || ""}
+                onValueChange={(v) => onSelectBatch?.(v)}
+                className="max-w-[220px]"
+              />
+              {onRemoveBatch && activeBatch && (
+                <Button
+                  destructive
+                  icon={<Trash2 />}
+                  onClick={handleDeleteCurrentBatch}
+                  data-testid="compare-delete-batch-btn"
+                  title="Delete this batch from Compare history"
+                  aria-label="Delete current batch"
+                />
+              )}
             </div>
-            <div className="min-w-0">
-              <div className="text-[14px] font-bold text-white">Before / After Visual Inspector</div>
-              <div className="text-[11px] text-white/55 truncate">
-                {current
-                  ? `Comparing pair ${safeIdx + 1} of ${list.length} — ${current.before.split(/[/\\]/).pop()}`
-                  : "Process a batch in Converter, Upscaler, Denoiser, or JaNai AI to inspect live outputs here"}
-              </div>
-            </div>
-          </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
-            {batchList.length > 0 && (
-              <div className="flex items-center gap-1">
-                <select
-                  value={activeBatch?.id || ""}
-                  onChange={(e) => onSelectBatch?.(e.target.value)}
-                  data-testid="compare-batch-select"
-                  title="Select comparison batch"
-                  className="liquid-select rounded-full px-3 py-1 text-[11.5px] font-semibold max-w-[230px] cursor-pointer"
-                >
-                  {batchList.map((b, i) => {
-                    const tag = i === 0 ? "Latest" : `Batch #${batchList.length - i}`;
-                    const ws = (b.workspace || "job").toUpperCase();
-                    const ts = formatBatchTime(b.createdAt);
-                    return (
-                      <option key={b.id} value={b.id}>
-                        {tag} • {ws} ({b.pairs.length}){ts ? ` • ${ts}` : ""}
-                      </option>
-                    );
-                  })}
-                </select>
-                {onRemoveBatch && activeBatch && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteCurrentBatch}
-                    data-testid="compare-delete-batch-btn"
-                    title="Delete this batch from Compare history"
-                    className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+          {list.length > 1 && (
+            <>
+              <Button icon={<ChevronLeft />} onClick={() => setIdx((i) => Math.max(0, i - 1))} aria-label="Previous pair" />
+              <Button icon={<ChevronRight />} onClick={() => setIdx((i) => Math.min(list.length - 1, i + 1))} aria-label="Next pair" />
+            </>
+          )}
+
+          <Button icon={<ZoomOut />} onClick={zoomOut} title="Zoom out" aria-label="Zoom out" />
+          <span
+            data-testid="compare-zoom-label"
+            className="text-[12px] font-semibold w-12 text-center tabular-nums"
+          >
+            {Math.round(zoom * 100)}%
+          </span>
+          <Button icon={<ZoomIn />} onClick={zoomIn} title="Zoom in" aria-label="Zoom in" />
+          <Button icon={<RotateCcw />} onClick={resetView} title="Reset zoom & position" aria-label="Reset zoom" />
+        </div>
+      }
+      style={{
+        "--lg-modal-width": "min(96vw, 72rem)",
+        "--lg-modal-height": "min(92vh, 56rem)",
+      }}
+    >
+      <div
+        ref={stageRef}
+        data-testid="compare-stage"
+        onPointerDown={currentAvailable ? handleStagePointerDown : undefined}
+        onPointerMove={currentAvailable ? handleStagePointerMove : undefined}
+        onPointerUp={currentAvailable ? handleStagePointerUp : undefined}
+        onPointerCancel={currentAvailable ? handleStagePointerUp : undefined}
+        onDoubleClick={currentAvailable ? resetView : undefined}
+        className={`relative h-[72vh] rounded-2xl bg-black/50 overflow-hidden select-none touch-none ${
+          !currentAvailable
+            ? "cursor-default"
+            : isSplitting
+            ? "cursor-ew-resize"
+            : isPanning
+            ? "cursor-grabbing"
+            : "cursor-grab"
+        }`}
+      >
+        {current && !currentAvailable ? (
+          <div
+            data-testid="compare-missing-files"
+            className="h-full flex items-center justify-center p-4 sm:p-8"
+          >
+            <Glass variant="regular" className="max-w-lg w-full p-5 sm:p-6 space-y-4 text-center" style={{ borderRadius: 20 }}>
+              <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center mx-auto text-amber-300">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[15px] font-bold text-white">Files Not Available</div>
+                <p className="text-[12px] text-white/65 leading-relaxed">
+                  One or both files for this comparison were deleted or moved from disk.
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-black/35 border border-white/10 p-3 text-left space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white/60">Original:</span>
+                  <span className={beforeExists ? "text-emerald-300 font-semibold" : "text-rose-300 font-semibold"}>
+                    {beforeExists ? "Available" : "Deleted / Missing"}
+                  </span>
+                </div>
+                <div className="truncate text-white/45 font-mono" title={current.before}>
+                  {current.before}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <span className="font-semibold text-white/60">Processed:</span>
+                  <span className={afterExists ? "text-emerald-300 font-semibold" : "text-rose-300 font-semibold"}>
+                    {afterExists ? "Available" : "Deleted / Missing"}
+                  </span>
+                </div>
+                <div className="truncate text-white/45 font-mono" title={current.after}>
+                  {current.after}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {onRemovePair && (
+                  <Button
+                    destructive
+                    icon={<Trash2 />}
+                    onClick={handleDeleteCurrentPair}
+                    data-testid="compare-delete-pair-btn"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                    Delete from Compare
+                  </Button>
+                )}
+                {onRemoveBatch && activeBatch && list.length > 1 && (
+                  <Button onClick={handleDeleteCurrentBatch}>
+                    Delete Whole Batch
+                  </Button>
                 )}
               </div>
-            )}
-
-            {list.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIdx((i) => Math.max(0, i - 1))}
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="text-[12px] font-semibold px-2 tabular-nums">{safeIdx + 1} / {list.length}</span>
-                <button
-                  type="button"
-                  onClick={() => setIdx((i) => Math.min(list.length - 1, i + 1))}
-                  className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={zoomOut}
-              title="Zoom out"
-              className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <span
-              data-testid="compare-zoom-label"
-              className="text-[12px] font-semibold w-12 text-center tabular-nums"
-            >
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={zoomIn}
-              title="Zoom in"
-              className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={resetView}
-              title="Reset zoom & position"
-              className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="liquid-pill-btn rounded-full w-8 h-8 flex items-center justify-center hover:bg-rose-500/30 cursor-pointer ml-1"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            </Glass>
           </div>
-        </div>
-
-        {/* Split Stage: scroll-to-zoom, drag stage to pan images, drag handle/bar to slide split */}
-        <div
-          ref={stageRef}
-          data-testid="compare-stage"
-          onPointerDown={currentAvailable ? handleStagePointerDown : undefined}
-          onPointerMove={currentAvailable ? handleStagePointerMove : undefined}
-          onPointerUp={currentAvailable ? handleStagePointerUp : undefined}
-          onPointerCancel={currentAvailable ? handleStagePointerUp : undefined}
-          onDoubleClick={currentAvailable ? resetView : undefined}
-          className={`relative flex-1 bg-black/50 overflow-hidden select-none touch-none ${
-            !currentAvailable
-              ? "cursor-default"
-              : isSplitting
-              ? "cursor-ew-resize"
-              : isPanning
-              ? "cursor-grabbing"
-              : "cursor-grab"
-          }`}
-        >
-          {current && !currentAvailable ? (
-            <div
-              data-testid="compare-missing-files"
-              className="h-full flex items-center justify-center p-4 sm:p-8"
-            >
-              <div className="liquid-card rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 text-center border border-amber-400/30">
-                <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center mx-auto text-amber-300">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-[15px] font-bold text-white">Files Not Available</div>
-                  <p className="text-[12px] text-white/65 leading-relaxed">
-                    One or both files for this comparison were deleted or moved from disk.
-                  </p>
-                </div>
-
-                <div className="rounded-xl bg-black/35 border border-white/10 p-3 text-left space-y-1.5 text-[11px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-white/60">Original:</span>
-                    <span className={beforeExists ? "text-emerald-300 font-semibold" : "text-rose-300 font-semibold"}>
-                      {beforeExists ? "Available" : "Deleted / Missing"}
-                    </span>
-                  </div>
-                  <div className="truncate text-white/45 font-mono" title={current.before}>
-                    {current.before}
-                  </div>
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
-                    <span className="font-semibold text-white/60">Processed:</span>
-                    <span className={afterExists ? "text-emerald-300 font-semibold" : "text-rose-300 font-semibold"}>
-                      {afterExists ? "Available" : "Deleted / Missing"}
-                    </span>
-                  </div>
-                  <div className="truncate text-white/45 font-mono" title={current.after}>
-                    {current.after}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  {onRemovePair && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteCurrentPair}
-                      data-testid="compare-delete-pair-btn"
-                      className="rounded-full px-4 py-1.5 text-[12px] font-semibold bg-rose-500/85 hover:bg-rose-500 text-white border border-rose-300/35 flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Delete from Compare</span>
-                    </button>
-                  )}
-                  {onRemoveBatch && activeBatch && list.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={handleDeleteCurrentBatch}
-                      className="liquid-pill-btn rounded-full px-4 py-1.5 text-[12px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                    >
-                      Delete Whole Batch
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          ) : current ? (
-            <>
-              {/* After Base Layer */}
+        ) : current ? (
+          <>
+            <div data-glisse-backdrop="" className="absolute inset-0 pointer-events-none">
               <div
                 data-testid="compare-after-layer"
                 style={layerTransformStyle}
@@ -616,7 +523,6 @@ export function CompareModal({
                 />
               </div>
 
-              {/* Before Clipped Stage Overlay (stage-level clip keeps divider pixel-exact at all zoom/pan) */}
               <div
                 style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
                 className="absolute inset-0 pointer-events-none"
@@ -635,55 +541,83 @@ export function CompareModal({
                   />
                 </div>
               </div>
-
-              {/* Interactive Liquid Split Divider Line + Handle */}
-              <div
-                data-testid="compare-divider"
-                style={{ left: `${splitPct}%` }}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  splitDragRef.current = true;
-                  setIsSplitting(true);
-                  updateSplit(e.clientX);
-                  try {
-                    stageRef.current?.setPointerCapture?.(e.pointerId);
-                  } catch {
-                    // ignore
-                  }
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  setSplitPct(50);
-                }}
-                title="Drag to slide Before / After • Double-click to center divider"
-                className="absolute top-0 bottom-0 -translate-x-1/2 w-7 flex items-center justify-center cursor-ew-resize z-20"
-              >
-                <div className="w-0.5 h-full bg-white/85 shadow-[0_0_16px_rgba(255,255,255,0.8)] pointer-events-none" />
-                <div className="absolute top-1/2 -translate-y-1/2 w-9 h-9 rounded-full liquid-dock flex items-center justify-center border border-white/45 text-white text-[12px] font-bold shadow-xl pointer-events-none">
-                  ⇄
-                </div>
-              </div>
-
-              <div className="pointer-events-none absolute top-3 sm:top-4 left-3 sm:left-4 liquid-pill-btn rounded-full px-3 py-1 text-[10.5px] sm:text-[11px] font-bold z-10">
-                BEFORE • ORIGINAL
-              </div>
-              <div className="pointer-events-none absolute top-3 sm:top-4 right-3 sm:right-4 liquid-hero-btn rounded-full px-3 py-1 text-[10.5px] sm:text-[11px] font-bold z-10">
-                AFTER • PROCESSED
-              </div>
-
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 liquid-pill-btn rounded-full px-3 py-1 text-[10.5px] text-white/75 flex items-center gap-1.5 whitespace-nowrap z-10">
-                <Move className="w-3 h-3 text-[var(--accent-hover)]" />
-                <span className="hidden sm:inline">Scroll to zoom • Drag image to pan • Drag ⇄ divider to split • Double-click to reset</span>
-                <span className="sm:hidden">Scroll zoom • Drag pan • ⇄ split</span>
-              </div>
-            </>
-          ) : (
-            <div className="h-full flex items-center justify-center text-center text-white/50 text-[14px] px-4">
-              No processed image pairs recorded yet in this session.
             </div>
-          )}
-        </div>
-      </motion.div>
-    </div>
+
+            <div
+              data-testid="compare-divider"
+              style={{ left: `${splitPct}%` }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                splitDragRef.current = true;
+                setIsSplitting(true);
+                updateSplit(e.clientX);
+                try {
+                  stageRef.current?.setPointerCapture?.(e.pointerId);
+                } catch {
+                  // ignore
+                }
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setSplitPct(50);
+              }}
+              title="Drag to slide Before / After • Double-click to center divider"
+              className="absolute top-0 bottom-0 -translate-x-1/2 w-7 flex items-center justify-center cursor-ew-resize z-20"
+            >
+              <div className="w-0.5 h-full bg-white/85 shadow-[0_0_16px_rgba(255,255,255,0.8)] pointer-events-none" />
+              <Glass
+                variant="clear"
+                interactive
+                className="absolute top-1/2 -translate-y-1/2 flex items-center justify-center text-white text-[13px] font-bold pointer-events-none"
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: "50%",
+                  "--lg-glass-depth": "0.85",
+                  "--lg-glass-bend": "4.2",
+                  "--lg-glass-dispersion": "1.6",
+                  "--lg-rim-shine": "0.7",
+                }}
+              >
+                ⇄
+              </Glass>
+            </div>
+
+            <Glass
+              variant="clear"
+              data-glisse-refraction="off"
+              className="pointer-events-none absolute top-3 sm:top-4 left-3 sm:left-4 px-3 py-1 text-[10.5px] sm:text-[11px] font-bold text-white z-10"
+              style={{ borderRadius: 999 }}
+            >
+              BEFORE • ORIGINAL
+            </Glass>
+            <Glass
+              variant="clear"
+              data-glisse-refraction="off"
+              tint="var(--accent)"
+              className="pointer-events-none absolute top-3 sm:top-4 right-3 sm:right-4 px-3 py-1 text-[10.5px] sm:text-[11px] font-bold text-white z-10"
+              style={{ borderRadius: 999 }}
+            >
+              AFTER • PROCESSED
+            </Glass>
+
+            <Glass
+              variant="clear"
+              data-glisse-refraction="off"
+              className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 text-[10.5px] text-white/90 flex items-center gap-1.5 whitespace-nowrap z-10"
+              style={{ borderRadius: 999 }}
+            >
+              <Move className="w-3 h-3 text-[var(--accent-hover)]" />
+              <span className="hidden sm:inline">Scroll to zoom • Drag image to pan • Drag ⇄ divider to split • Double-click to reset</span>
+              <span className="sm:hidden">Scroll zoom • Drag pan • ⇄ split</span>
+            </Glass>
+          </>
+        ) : (
+          <div className="h-full flex items-center justify-center text-center text-white/50 text-[14px] px-4">
+            No processed image pairs recorded yet in this session.
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }

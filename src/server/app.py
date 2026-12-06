@@ -38,7 +38,7 @@ from src.core.model_catalog import (
 from src.core.stitcher_thread import StitcherThread
 from src.core.upscaler_thread import UpscalerThread
 from src.utils.helpers import (
-    detect_gpus, detect_vulkan_support, format_size, get_gpu_combo_items,
+    detect_cpu_info, detect_gpus, detect_vulkan_support, format_size, get_gpu_combo_items,
     get_resource_path, get_tool_info, load_user_settings, natural_sort_key,
     parse_tile_size, save_user_settings
 )
@@ -318,12 +318,21 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
         except Exception:
             tools["janai_ncnn"] = False
 
+        active_theme = "Custom" if user_settings.get("theme") == "Custom" else get_current_theme_name()
+
         return {
             "version": APP_VERSION,
             "themes": THEMES,
-            "current_theme": get_current_theme_name(),
+            "current_theme": active_theme,
             "settings": user_settings,
             "gpus": detect_gpus(),
+            "cpu_info": detect_cpu_info(),
+            "cpu_support": {
+                "converter_upscale": True,
+                "upscaler": {"realesr": True, "realcugan": True, "waifu2x": False, "srmd": False},
+                "denoiser": {"realcugan": True, "waifu2x": False, "srmd": False},
+                "janai": True,
+            },
             "gpu_items": get_gpu_combo_items(),
             "vulkan_support": detect_vulkan_support(),
             "tools": tools,
@@ -600,7 +609,8 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
         if "theme" in req.settings and req.settings["theme"] in THEMES:
             set_theme(req.settings["theme"])
         logger.log(f"Settings updated: {', '.join(req.settings.keys())}", "INFO")
-        return {"settings": saved, "current_theme": get_current_theme_name()}
+        active_theme = "Custom" if saved.get("theme") == "Custom" else get_current_theme_name()
+        return {"settings": saved, "current_theme": active_theme}
 
     @app.get("/api/updates/check")
     def api_check_updates():
@@ -650,6 +660,15 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
         ws = req.workspace
         p = req.payload
         out_dir = p.get("output_dir", "")
+        saved_settings = load_user_settings()
+        default_cpu_mode = saved_settings.get("compute_device") == "cpu"
+        eff_cpu_threads = int(p.get("cpu_threads") if p.get("cpu_threads") is not None else saved_settings.get("cpu_threads", 0) or 0)
+
+        def _resolve_gpu_id(raw_gid):
+            gid = str(raw_gid or "auto").strip()
+            if gid.lower() == "auto" and default_cpu_mode:
+                return "-1"
+            return gid or "auto"
 
         if ws == "converter":
             files = p.get("files", [])
@@ -659,6 +678,10 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
             settings = dict(p.get("settings") or {})
             enable_upscale = bool(p.get("enable_upscale", False))
             upscale_settings = dict(p.get("upscale_settings") or {})
+            if enable_upscale:
+                upscale_settings["gpu_id"] = _resolve_gpu_id(upscale_settings.get("gpu_id", "auto"))
+                if upscale_settings.get("cpu_threads") is None:
+                    upscale_settings["cpu_threads"] = eff_cpu_threads
 
             worker = ConverterThread(files, out_dir, out_fmt, settings, enable_upscale, upscale_settings)
             hub.active_jobs[job_id] = {"worker": worker, "workspace": ws, "cancelled": False}
@@ -692,12 +715,13 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
                 style_model=str(p.get("style_model", "realesr-animevideov3")),
                 tile_size=parse_tile_size(str(p.get("tile_size", "0"))),
                 tta_mode=bool(p.get("tta_mode", False)),
-                gpu_id=str(p.get("gpu_id", "auto")),
+                gpu_id=_resolve_gpu_id(p.get("gpu_id", "auto")),
                 custom_suffix=str(p.get("custom_suffix", "")),
                 conflict_policy=str(p.get("conflict_policy", "overwrite")),
                 syncgap_mode=int(p.get("syncgap_mode", 3)),
                 thread_spec=str(p.get("thread_spec", "1:2:2")),
                 post_resize_mode=str(p.get("post_resize_mode", "Native")),
+                cpu_threads=eff_cpu_threads,
             )
             hub.active_jobs[job_id] = {"worker": worker, "workspace": ws, "cancelled": False}
 
@@ -729,11 +753,12 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
                 engine=str(p.get("engine", "waifu2x")),
                 tile_size=parse_tile_size(str(p.get("tile_size", "0"))),
                 tta_mode=bool(p.get("tta_mode", False)),
-                gpu_id=str(p.get("gpu_id", "auto")),
+                gpu_id=_resolve_gpu_id(p.get("gpu_id", "auto")),
                 custom_suffix=str(p.get("custom_suffix", "_denoised")),
                 conflict_policy=str(p.get("conflict_policy", "overwrite")),
                 thread_spec=str(p.get("thread_spec", "1:2:2")),
                 blend_pct=int(p.get("blend_pct", 100)),
+                cpu_threads=eff_cpu_threads,
             )
             hub.active_jobs[job_id] = {"worker": worker, "workspace": ws, "cancelled": False}
 
@@ -765,7 +790,8 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
                 output_format=str(p.get("output_format", "PNG")),
                 tile_size=tile_val,
                 use_fp16=bool(p.get("use_fp16", True)),
-                gpu_id=str(p.get("gpu_id", "auto")),
+                gpu_id=_resolve_gpu_id(p.get("gpu_id", "auto")),
+                cpu_threads=eff_cpu_threads,
                 custom_suffix=str(p.get("custom_suffix", "")),
                 conflict_policy=str(p.get("conflict_policy", "overwrite")),
                 post_resize_mode=str(p.get("post_resize_mode", "Native")),

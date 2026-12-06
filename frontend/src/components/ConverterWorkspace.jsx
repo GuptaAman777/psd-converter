@@ -1,8 +1,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sparkles, Globe, Archive, Layers, FileText, Check } from "lucide-react";
-import { GlassCard, CollapsibleGlassCard, SettingRow, GlassSwitch } from "./GlassPrimitives";
-import { AI_ENGINES, getGroupedModelOptions } from "../utils/aiModels";
+import {
+  GlassPanel,
+  GlassCard,
+  CollapsibleGlassCard,
+  SettingRow,
+  GlassSwitch,
+  GlassSlider,
+  GlassSelect,
+  GlassInput,
+  Button,
+  Checkbox,
+} from "./GlassPrimitives";
+import {
+  buildComputeDeviceItems,
+  buildComputeEngineItems,
+  CPU_UNSUPPORTED_UPSCALER_ENGINES,
+  getGroupedModelOptions,
+} from "../utils/aiModels";
 
 const ESRGAN_STYLES = [
   { label: "AnimeVideo V3 (2x/3x/4x)", value: "realesr-animevideov3" },
@@ -63,7 +79,14 @@ export default function ConverterWorkspace({
   const [upscaleScale, setUpscaleScale] = useState("2x");
   const [upscaleNoise, setUpscaleNoise] = useState(-1);
   const [upscaleTile, setUpscaleTile] = useState("Auto (0)");
-  const [upscaleGpu, setUpscaleGpu] = useState("auto");
+  const globalComputeMode = bootstrap
+    ? bootstrap.settings?.compute_device === "cpu" || !bootstrap.vulkan_support
+      ? "cpu"
+      : "gpu"
+    : "gpu";
+  const [upscaleGpu, setUpscaleGpu] = useState(
+    globalComputeMode === "cpu" ? "-1" : "auto"
+  );
   const [upscaleTta, setUpscaleTta] = useState(false);
 
   const [prefix, setPrefix] = useState("");
@@ -90,11 +113,25 @@ export default function ConverterWorkspace({
     onPreviewRuleChange({ suffix: suffix.trim(), ext: outputFormat.toLowerCase() });
   }, [suffix, outputFormat, onPreviewRuleChange]);
 
-  const vulkanReady = Boolean(bootstrap?.vulkan_support) || forceUpscale;
+  const lastGlobalCompute = useRef(bootstrap ? globalComputeMode : null);
+  useEffect(() => {
+    if (!bootstrap) return;
+    if (globalComputeMode !== lastGlobalCompute.current) {
+      lastGlobalCompute.current = globalComputeMode;
+      setUpscaleGpu(globalComputeMode === "cpu" ? "-1" : "auto");
+    }
+  }, [bootstrap, globalComputeMode]);
+
+  const inlineCpuMode = upscaleGpu === "-1" || (upscaleGpu === "auto" && globalComputeMode === "cpu");
+  const inlineCpuUnsupported =
+    enableUpscale && ["PNG", "JPEG", "WEBP"].includes(outputFormat) && inlineCpuMode && CPU_UNSUPPORTED_UPSCALER_ENGINES.has(upscaleModel);
+  const vulkanReady = Boolean(bootstrap?.vulkan_support) || forceUpscale || inlineCpuMode;
   const isCustomW = resizePreset === "Custom Bounds" || resizePreset === "Match Width (Auto H)";
   const isCustomH = resizePreset === "Custom Bounds" || resizePreset === "Match Height (Auto W)";
 
   const inlineModelGroups = getGroupedModelOptions(upscaleModel, bootstrap?.model_catalog || []);
+  const inlineEngineItems = buildComputeEngineItems(inlineCpuMode);
+  const inlineDeviceItems = buildComputeDeviceItems(bootstrap, true);
 
   const handleUpscaleModelSwitch = (m) => {
     setUpscaleModel(m);
@@ -159,8 +196,26 @@ export default function ConverterWorkspace({
     });
   };
 
+  const resetPresetToDefault = () => {
+    setActivePreset("");
+    setOutputFormat("PNG");
+    setJpegQuality(qMap[saved.jpeg_quality] || 85);
+    setWebpQuality(qMap[saved.webp_quality] || 85);
+    setWebpLossless(false);
+    setPngCompression(cMap[saved.png_compression] ?? 6);
+    setResizePreset("Original (100%)");
+    setPsdExtractLayers(false);
+    setPsdIncludeComposite(true);
+    setPsdRawNames(false);
+    setPdfExtractAll(false);
+    setPdfPageRange("");
+    setPreserveExif(saved.preserve_exif !== false);
+  };
+
+  const inlineVariantGroups = inlineModelGroups.map((g) => ({ label: g.group, options: g.items }));
+
   return (
-    <div className="liquid-panel rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[356px] xl:w-[404px] 2xl:w-[440px] shrink-0 lg:h-full overflow-hidden">
+    <GlassPanel className="p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[378px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full">
       <div className="lg:flex-1 lg:overflow-y-auto lg:pr-1 space-y-2.5 sm:space-y-3">
         {/* Workflow Presets */}
         <GlassCard
@@ -172,8 +227,7 @@ export default function ConverterWorkspace({
               {
                 label: "Web WEBP",
                 Icon: Globe,
-                onClick: () => {
-                  setActivePreset("Web WEBP");
+                apply: () => {
                   setOutputFormat("WEBP");
                   setWebpLossless(false);
                   setWebpQuality(85);
@@ -186,8 +240,7 @@ export default function ConverterWorkspace({
               {
                 label: "Archival PNG",
                 Icon: Archive,
-                onClick: () => {
-                  setActivePreset("Archival PNG");
+                apply: () => {
                   setOutputFormat("PNG");
                   setPngCompression(6);
                   setResizePreset("Original (100%)");
@@ -199,8 +252,7 @@ export default function ConverterWorkspace({
               {
                 label: "PSD Layers",
                 Icon: Layers,
-                onClick: () => {
-                  setActivePreset("PSD Layers");
+                apply: () => {
                   setOutputFormat("PNG");
                   setPsdExtractLayers(true);
                   setPsdIncludeComposite(true);
@@ -212,8 +264,7 @@ export default function ConverterWorkspace({
               {
                 label: "PDF Pages",
                 Icon: FileText,
-                onClick: () => {
-                  setActivePreset("PDF Pages");
+                apply: () => {
                   setOutputFormat("PNG");
                   setPdfExtractAll(true);
                   setPdfPageRange("");
@@ -221,25 +272,34 @@ export default function ConverterWorkspace({
                   setResizePreset("Original (100%)");
                 },
               },
-            ].map(({ label, Icon, onClick }) => {
+            ].map(({ label, Icon, apply }) => {
               const isSelected = activePreset === label;
               return (
                 <button
                   key={label}
                   type="button"
-                  onClick={onClick}
-                  className={`rounded-xl px-3 py-2 text-[12px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                  aria-pressed={isSelected}
+                  title={isSelected ? "Click again to undo preset and restore defaults" : `Apply ${label} preset`}
+                  onClick={() => {
+                    if (isSelected) {
+                      resetPresetToDefault();
+                    } else {
+                      setActivePreset(label);
+                      apply();
+                    }
+                  }}
+                  className={`rounded-xl px-3 py-2 text-[12px] font-semibold flex items-center gap-2 transition-all cursor-pointer border ${
                     isSelected
-                      ? "bg-[var(--accent-soft)] text-white border border-[var(--accent)] shadow-[0_0_16px_var(--accent-soft)]"
-                      : "liquid-pill-btn text-white/90"
+                      ? "bg-[var(--accent)]/25 border-[var(--accent)] text-white shadow-[0_0_14px_var(--accent-soft)]"
+                      : "bg-white/[0.05] hover:bg-white/[0.09] border-white/[0.09] text-white/85 hover:text-white"
                   }`}
                 >
                   {isSelected ? (
-                    <Check className="w-3.5 h-3.5 text-[var(--accent-hover)]" />
+                    <Check className="w-3.5 h-3.5 text-[var(--accent-hover)] shrink-0" />
                   ) : (
-                    <Icon className="w-3.5 h-3.5 text-[var(--accent-hover)]" />
+                    <Icon className="w-3.5 h-3.5 text-white/65 shrink-0" />
                   )}
-                  <span>{label}</span>
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -249,34 +309,31 @@ export default function ConverterWorkspace({
         {/* Output Format & Contextual Sliders */}
         <GlassCard title="Output Format & Encoding">
           <SettingRow label="Output Format">
-            <select
+            <GlassSelect
+              label="Output Format"
               value={outputFormat}
-              onChange={(e) => {
+              onValueChange={(v) => {
                 setActivePreset("");
-                setOutputFormat(e.target.value);
+                setOutputFormat(v);
               }}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px] font-medium cursor-pointer"
-            >
-              {(bootstrap?.formats?.output || ["PNG", "JPEG", "BMP", "GIF", "TIFF", "WEBP", "PDF"]).map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
+              items={(bootstrap?.formats?.output || ["PNG", "JPEG", "BMP", "GIF", "TIFF", "WEBP", "PDF"]).map((f) => ({
+                value: f,
+                label: f,
+              }))}
+            />
           </SettingRow>
 
           {outputFormat === "JPEG" && (
             <SettingRow label="JPEG Quality">
-              <div className="flex items-center gap-2.5">
-                <input
-                  type="range"
+              <div className="flex items-center gap-3.5 pr-0.5">
+                <GlassSlider
+                  label="JPEG quality"
                   min={10}
                   max={100}
                   value={jpegQuality}
-                  onChange={(e) => setJpegQuality(Number(e.target.value))}
-                  className="liquid-slider flex-1"
+                  onChange={setJpegQuality}
                 />
-                <span className="text-[12px] font-bold w-10 text-right tabular-nums">{jpegQuality}%</span>
+                <span className="text-[12px] font-bold w-11 text-right tabular-nums shrink-0">{jpegQuality}%</span>
               </div>
             </SettingRow>
           )}
@@ -284,17 +341,16 @@ export default function ConverterWorkspace({
           {outputFormat === "WEBP" && (
             <>
               <SettingRow label="WEBP Quality">
-                <div className="flex items-center gap-2.5">
-                  <input
-                    type="range"
+                <div className="flex items-center gap-3.5 pr-0.5">
+                  <GlassSlider
+                    label="WEBP quality"
                     min={10}
                     max={100}
                     disabled={webpLossless}
                     value={webpQuality}
-                    onChange={(e) => setWebpQuality(Number(e.target.value))}
-                    className="liquid-slider flex-1 disabled:opacity-40"
+                    onChange={setWebpQuality}
                   />
-                  <span className="text-[12px] font-bold w-10 text-right tabular-nums">{webpQuality}%</span>
+                  <span className="text-[12px] font-bold w-11 text-right tabular-nums shrink-0">{webpQuality}%</span>
                 </div>
               </SettingRow>
               <GlassSwitch
@@ -308,16 +364,15 @@ export default function ConverterWorkspace({
 
           {outputFormat === "PNG" && (
             <SettingRow label="Compression">
-              <div className="flex items-center gap-2.5">
-                <input
-                  type="range"
+              <div className="flex items-center gap-3.5 pr-0.5">
+                <GlassSlider
+                  label="PNG compression level"
                   min={0}
                   max={9}
                   value={pngCompression}
-                  onChange={(e) => setPngCompression(Number(e.target.value))}
-                  className="liquid-slider flex-1"
+                  onChange={setPngCompression}
                 />
-                <span className="text-[12px] font-bold w-10 text-right tabular-nums">Lvl {pngCompression}</span>
+                <span className="text-[12px] font-bold w-11 text-right tabular-nums shrink-0">Lvl {pngCompression}</span>
               </div>
             </SettingRow>
           )}
@@ -325,22 +380,25 @@ export default function ConverterWorkspace({
           {["JPEG", "BMP", "PDF"].includes(outputFormat) && (
             <SettingRow label="Alpha Matte">
               <div className="flex items-center gap-2">
-                <select
+                <GlassSelect
+                  label="Alpha Matte"
                   value={alphaChoice}
-                  onChange={(e) => setAlphaChoice(e.target.value)}
-                  className="liquid-select flex-1 rounded-xl px-3 py-1.5 text-[12px]"
-                >
-                  <option value="White">White (#FFFFFF)</option>
-                  <option value="Black">Black (#000000)</option>
-                  <option value="Gray">Neutral Gray</option>
-                  <option value="Custom">Custom Color</option>
-                </select>
+                  onValueChange={setAlphaChoice}
+                  items={[
+                    { value: "White", label: "White (#FFFFFF)" },
+                    { value: "Black", label: "Black (#000000)" },
+                    { value: "Gray", label: "Neutral Gray" },
+                    { value: "Custom", label: "Custom Color" },
+                  ]}
+                  className="flex-1"
+                />
                 {alphaChoice === "Custom" && (
                   <input
                     type="color"
+                    aria-label="Custom matte hex color"
                     value={alphaHex}
                     onChange={(e) => setAlphaHex(e.target.value)}
-                    className="w-8 h-8 rounded-lg bg-transparent border border-white/20 cursor-pointer"
+                    className="w-8 h-8 swatch-picker shrink-0"
                   />
                 )}
               </div>
@@ -351,21 +409,16 @@ export default function ConverterWorkspace({
         {/* Dimensions & Resampling */}
         <GlassCard title="Dimensions & Resampling">
           <SettingRow label="Resize Mode">
-            <select
+            <GlassSelect
+              label="Resize Mode"
               value={resizePreset}
-              onChange={(e) => setResizePreset(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              {[
+              onValueChange={setResizePreset}
+              items={[
                 ...(bootstrap?.formats?.resize_presets || ["Original (100%)", "25%", "50%", "75%", "150%", "200%", "Custom Bounds"]),
                 "Match Width (Auto H)",
                 "Match Height (Auto W)",
-              ].map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
+              ].map((p) => ({ value: p, label: p }))}
+            />
           </SettingRow>
 
           <AnimatePresence initial={false}>
@@ -377,23 +430,25 @@ export default function ConverterWorkspace({
                 className="overflow-hidden flex items-center gap-2"
               >
                 {isCustomW && (
-                  <input
+                  <GlassInput
+                    label="Max width in pixels"
                     type="number"
                     min={1}
                     placeholder="Max W px"
                     value={customMaxW}
-                    onChange={(e) => setCustomMaxW(e.target.value)}
-                    className="liquid-input flex-1 rounded-xl px-3 py-1.5 text-[12px]"
+                    onValueChange={setCustomMaxW}
+                    className="flex-1"
                   />
                 )}
                 {isCustomH && (
-                  <input
+                  <GlassInput
+                    label="Max height in pixels"
                     type="number"
                     min={1}
                     placeholder="Max H px"
                     value={customMaxH}
-                    onChange={(e) => setCustomMaxH(e.target.value)}
-                    className="liquid-input flex-1 rounded-xl px-3 py-1.5 text-[12px]"
+                    onValueChange={setCustomMaxH}
+                    className="flex-1"
                   />
                 )}
               </motion.div>
@@ -401,16 +456,17 @@ export default function ConverterWorkspace({
           </AnimatePresence>
 
           <SettingRow label="Resampling">
-            <select
+            <GlassSelect
+              label="Resampling filter"
               value={resampleFilter}
-              onChange={(e) => setResampleFilter(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="lanczos">Lanczos (Sharp)</option>
-              <option value="bicubic">Bicubic (Balanced)</option>
-              <option value="bilinear">Bilinear (Fast)</option>
-              <option value="nearest">Nearest (Pixel Art)</option>
-            </select>
+              onValueChange={setResampleFilter}
+              items={[
+                { value: "lanczos", label: "Lanczos (Sharp)" },
+                { value: "bicubic", label: "Bicubic (Balanced)" },
+                { value: "bilinear", label: "Bilinear (Fast)" },
+                { value: "nearest", label: "Nearest (Pixel Art)" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
@@ -432,12 +488,11 @@ export default function ConverterWorkspace({
                 className="overflow-hidden pl-2 border-l-2 border-[var(--accent)]/40"
               >
                 <SettingRow label="Page Range">
-                  <input
-                    type="text"
+                  <GlassInput
+                    label="PDF page range"
                     placeholder="All (or e.g. 1-4, 7)"
                     value={pdfPageRange}
-                    onChange={(e) => setPdfPageRange(e.target.value)}
-                    className="liquid-input w-full rounded-xl px-3 py-1.5 text-[12px]"
+                    onValueChange={setPdfPageRange}
                   />
                 </SettingRow>
               </motion.div>
@@ -479,11 +534,9 @@ export default function ConverterWorkspace({
           title="Inline AI Super-Resolution"
           rightHeader={
             <label className="flex items-center gap-1.5 text-[11px] text-amber-300 cursor-pointer">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={forceUpscale}
-                onChange={(e) => setForceUpscale(e.target.checked)}
-                className="accent-amber-400"
+                onCheckedChange={setForceUpscale}
               />
               Force
             </label>
@@ -494,7 +547,13 @@ export default function ConverterWorkspace({
             disabled={!vulkanReady}
             onChange={setEnableUpscale}
             label="Run AI Upscaler After Convert"
-            sublabel={vulkanReady ? "Vulkan Neural Pipeline Ready" : "Requires Vulkan GPU or Force"}
+            sublabel={
+              inlineCpuMode
+                ? `CPU Compute (${bootstrap?.cpu_info?.short_name || "CPU"}) — ESRGAN & Real-CUGAN`
+                : vulkanReady
+                ? "Vulkan Neural Pipeline Ready"
+                : "Requires Vulkan GPU or Force"
+            }
           />
 
           <AnimatePresence initial={false}>
@@ -506,80 +565,59 @@ export default function ConverterWorkspace({
                 className="overflow-hidden pt-2 border-t border-white/10 space-y-2"
               >
                 <SettingRow label="Engine">
-                  <select
+                  <GlassSelect
+                    label="Inline upscale engine"
                     value={upscaleModel}
-                    onChange={(e) => handleUpscaleModelSwitch(e.target.value)}
-                    className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[12px]"
-                  >
-                    {AI_ENGINES.map((eng) => (
-                      <option key={eng.value} value={eng.value}>
-                        {eng.label}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={handleUpscaleModelSwitch}
+                    items={inlineEngineItems}
+                  />
                 </SettingRow>
+                {inlineCpuUnsupported && (
+                  <div className="rounded-xl bg-rose-500/15 border border-rose-400/30 px-2.5 py-1.5 text-[11px] text-rose-200">
+                    CPU compute not supported for {upscaleModel.toUpperCase()}. Pick Upscayl / Real-ESRGAN, Real-CUGAN, or switch to GPU.
+                  </div>
+                )}
                 <SettingRow label="Variant">
-                  <select
+                  <GlassSelect
+                    label="Inline model variant"
                     value={upscaleStyle}
-                    onChange={(e) => setUpscaleStyle(e.target.value)}
-                    className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[12px]"
-                  >
-                    {inlineModelGroups.map((grp) => (
-                      <optgroup key={grp.group} label={grp.group}>
-                        {grp.items.map((o) => (
-                          <option key={o.value} value={o.value}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                    onValueChange={setUpscaleStyle}
+                    groups={inlineVariantGroups}
+                  />
                 </SettingRow>
                 <SettingRow label="Scale / Device">
                   <div className="flex gap-2">
-                    <select
+                    <GlassSelect
+                      label="Inline upscale factor"
                       value={upscaleScale}
-                      onChange={(e) => setUpscaleScale(e.target.value)}
-                      className="liquid-select w-20 rounded-xl px-2 py-1.5 text-[12px]"
-                    >
-                      {(upscaleStyle.includes("x4") && !upscaleStyle.includes("animevideov3")
+                      onValueChange={setUpscaleScale}
+                      items={(upscaleStyle.includes("x4") && !upscaleStyle.includes("animevideov3")
                         ? ["4x"]
                         : upscaleModel === "waifu2x"
                         ? ["1x", "2x", "4x", "8x"]
                         : ["2x", "3x", "4x"]
-                      ).map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                    <select
+                      ).map((s) => ({ value: s, label: s }))}
+                      className="w-20 shrink-0"
+                    />
+                    <GlassSelect
+                      label="Compute GPU"
                       value={upscaleGpu}
-                      onChange={(e) => setUpscaleGpu(e.target.value)}
-                      className="liquid-select flex-1 rounded-xl px-2 py-1.5 text-[12px]"
-                    >
-                      <option value="auto">Auto GPU</option>
-                      {(bootstrap?.gpus || []).map((g, idx) => (
-                        <option key={g} value={String(idx)}>
-                          GPU {idx}: {g.slice(0, 18)}
-                        </option>
-                      ))}
-                      <option value="-1">CPU (-1)</option>
-                    </select>
+                      onValueChange={setUpscaleGpu}
+                      items={inlineDeviceItems}
+                      className="flex-1"
+                    />
                   </div>
                 </SettingRow>
                 <SettingRow label="Tile Size">
-                  <select
+                  <GlassSelect
+                    label="VRAM Tile Size"
                     value={upscaleTile}
-                    onChange={(e) => setUpscaleTile(e.target.value)}
-                    className="liquid-select w-full rounded-xl px-2.5 py-1.5 text-[12px]"
-                  >
-                    {(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
+                    onValueChange={setUpscaleTile}
+                    items={(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => ({
+                      value: t,
+                      label: t,
+                    }))}
+                  />
                 </SettingRow>
                 <GlassSwitch checked={upscaleTta} onChange={setUpscaleTta} label="8-Pass TTA Mode" />
               </motion.div>
@@ -591,33 +629,34 @@ export default function ConverterWorkspace({
         <CollapsibleGlassCard title="Advanced Naming & Pipeline" defaultOpen={false}>
           <SettingRow label="Name Affixes">
             <div className="flex gap-2">
-              <input
-                type="text"
+              <GlassInput
+                label="Filename prefix"
                 placeholder="Prefix"
                 value={prefix}
-                onChange={(e) => setPrefix(e.target.value)}
-                className="liquid-input flex-1 rounded-xl px-2.5 py-1.5 text-[12px]"
+                onValueChange={setPrefix}
+                className="flex-1"
               />
-              <input
-                type="text"
+              <GlassInput
+                label="Filename suffix"
                 placeholder="Suffix"
                 value={suffix}
-                onChange={(e) => setSuffix(e.target.value)}
-                className="liquid-input flex-1 rounded-xl px-2.5 py-1.5 text-[12px]"
+                onValueChange={setSuffix}
+                className="flex-1"
               />
             </div>
           </SettingRow>
 
           <SettingRow label="If File Exists">
-            <select
+            <GlassSelect
+              label="Conflict policy"
               value={conflictPolicy}
-              onChange={(e) => setConflictPolicy(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="overwrite">Overwrite existing</option>
-              <option value="skip">Skip existing</option>
-              <option value="rename">Auto-rename (_1, _2)</option>
-            </select>
+              onValueChange={setConflictPolicy}
+              items={[
+                { value: "overwrite", label: "Overwrite existing" },
+                { value: "skip", label: "Skip existing" },
+                { value: "rename", label: "Auto-rename (_1, _2)" },
+              ]}
+            />
           </SettingRow>
 
           <GlassSwitch
@@ -634,15 +673,21 @@ export default function ConverterWorkspace({
       </div>
 
       {/* Hero Button */}
-      <button
-        type="button"
-        disabled={isBusy || selectedCount === 0 || !outputDir}
+      <Button
+        variant="filled"
+        size="lg"
+        loading={isBusy}
+        icon={<Sparkles />}
+        disabled={isBusy || selectedCount === 0 || !outputDir || inlineCpuUnsupported}
         onClick={handleLaunch}
-        className="liquid-hero-btn w-full rounded-2xl py-3 text-[14px] font-bold text-white flex items-center justify-center gap-2 cursor-pointer shrink-0"
+        className="w-full shrink-0"
       >
-        <Sparkles className="w-4 h-4" />
-        <span>{isBusy ? "Processing Batch..." : `Convert ${selectedCount || ""} File${selectedCount === 1 ? "" : "s"}`}</span>
-      </button>
-    </div>
+        {isBusy
+          ? "Processing Batch..."
+          : inlineCpuUnsupported
+          ? "CPU compute not supported"
+          : `Convert ${selectedCount || ""} File${selectedCount === 1 ? "" : "s"}`}
+      </Button>
+    </GlassPanel>
   );
 }

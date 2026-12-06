@@ -1,12 +1,23 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Eraser } from "lucide-react";
-import { GlassCard, CollapsibleGlassCard, SettingRow, GlassSwitch } from "./GlassPrimitives";
+import {
+  GlassPanel,
+  GlassCard,
+  CollapsibleGlassCard,
+  SettingRow,
+  GlassSwitch,
+  GlassSlider,
+  GlassSelect,
+  GlassInput,
+  Button,
+} from "./GlassPrimitives";
+import { buildComputeDeviceItems } from "../utils/aiModels";
 
 const ENGINES = [
-  { id: "waifu2x_cunet", label: "Waifu2x (CUnet Anime)", engine: "waifu2x", model: "anime" },
-  { id: "waifu2x_photo", label: "Waifu2x (Upconv Photo)", engine: "waifu2x", model: "photo" },
-  { id: "realcugan", label: "Real-CUGAN (Fast SE)", engine: "realcugan", model: "models-se" },
-  { id: "srmd", label: "SRMD (Photo & Scans)", engine: "srmd", model: "srmd" },
+  { id: "waifu2x_cunet", label: "Waifu2x (CUnet Anime)", engine: "waifu2x", model: "anime", cpuSupported: false },
+  { id: "waifu2x_photo", label: "Waifu2x (Upconv Photo)", engine: "waifu2x", model: "photo", cpuSupported: false },
+  { id: "realcugan", label: "Real-CUGAN (Fast SE)", engine: "realcugan", model: "models-se", cpuSupported: true },
+  { id: "srmd", label: "SRMD (Photo & Scans)", engine: "srmd", model: "srmd", cpuSupported: false },
 ];
 
 export default function DenoiserWorkspace({
@@ -24,11 +35,40 @@ export default function DenoiserWorkspace({
   const [customSuffix, setCustomSuffix] = useState("_denoised");
   const [conflictPolicy, setConflictPolicy] = useState("overwrite");
   const [tileSize, setTileSize] = useState("Auto (0)");
-  const [gpuId, setGpuId] = useState("auto");
+  const globalComputeMode = bootstrap
+    ? bootstrap.settings?.compute_device === "cpu" || !bootstrap.vulkan_support
+      ? "cpu"
+      : "gpu"
+    : "gpu";
+  const [gpuId, setGpuId] = useState(globalComputeMode === "cpu" ? "-1" : "auto");
+  const lastGlobalCompute = useRef(bootstrap ? globalComputeMode : null);
+  useEffect(() => {
+    if (!bootstrap) return;
+    if (globalComputeMode !== lastGlobalCompute.current) {
+      lastGlobalCompute.current = globalComputeMode;
+      setGpuId(globalComputeMode === "cpu" ? "-1" : "auto");
+    }
+  }, [bootstrap, globalComputeMode]);
+
   const [threadSpec, setThreadSpec] = useState("1:2:2");
   const [ttaMode, setTtaMode] = useState(false);
 
   const engineMeta = ENGINES.find((e) => e.id === engineKey) || ENGINES[0];
+  const isCpuMode = gpuId === "-1" || (gpuId === "auto" && globalComputeMode === "cpu");
+  const cpuUnsupported = isCpuMode && !engineMeta.cpuSupported;
+  const denoiserItems = useMemo(
+    () =>
+      ENGINES.map((e) => {
+        const disabled = isCpuMode && !e.cpuSupported;
+        return {
+          value: e.id,
+          label: disabled ? `${e.label} — CPU compute not supported` : e.label,
+          disabled,
+        };
+      }),
+    [isCpuMode]
+  );
+  const deviceItems = useMemo(() => buildComputeDeviceItems(bootstrap), [bootstrap]);
 
   const handleEngineChange = (id) => {
     setEngineKey(id);
@@ -84,48 +124,45 @@ export default function DenoiserWorkspace({
   };
 
   return (
-    <div className="liquid-panel rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[356px] xl:w-[404px] 2xl:w-[440px] shrink-0 lg:h-full overflow-hidden">
+    <GlassPanel className="p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[378px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full">
       <div className="lg:flex-1 lg:overflow-y-auto lg:pr-1 space-y-2.5 sm:space-y-3">
         <GlassCard title="Noise Suppression Engine">
           <SettingRow label="Denoiser AI">
-            <select
+            <GlassSelect
+              label="Denoiser AI"
               value={engineKey}
-              onChange={(e) => handleEngineChange(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px] font-medium"
-            >
-              {ENGINES.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={handleEngineChange}
+              items={denoiserItems}
+            />
           </SettingRow>
+          {cpuUnsupported && (
+            <div
+              data-testid="denoiser-cpu-unsupported"
+              className="rounded-xl bg-rose-500/15 border border-rose-400/30 px-2.5 py-1.5 text-[11px] text-rose-200"
+            >
+              CPU compute not supported for {engineMeta.label}. Pick Real-CUGAN or switch back to Vulkan GPU.
+            </div>
+          )}
 
           <SettingRow label="Strength">
-            <select
-              value={noiseLevel}
-              onChange={(e) => setNoiseLevel(Number(e.target.value))}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              {noiseChoices.map((o) => (
-                <option key={o.val} value={o.val}>
-                  {o.lbl}
-                </option>
-              ))}
-            </select>
+            <GlassSelect
+              label="Noise Strength"
+              value={String(noiseLevel)}
+              onValueChange={(v) => setNoiseLevel(Number(v))}
+              items={noiseChoices.map((o) => ({ value: String(o.val), label: o.lbl }))}
+            />
           </SettingRow>
 
           <SettingRow label="Grain Preserve" hint="Texture blend">
-            <div className="flex items-center gap-2.5">
-              <input
-                type="range"
+            <div className="flex items-center gap-3.5 pr-0.5">
+              <GlassSlider
+                label="Grain preserve percentage"
                 min={10}
                 max={100}
                 value={blendPct}
-                onChange={(e) => setBlendPct(Number(e.target.value))}
-                className="liquid-slider flex-1"
+                onChange={setBlendPct}
               />
-              <span className="text-[12px] font-bold w-14 text-right tabular-nums">
+              <span className="text-[12px] font-bold w-14 text-right tabular-nums shrink-0">
                 {blendPct}% AI
               </span>
             </div>
@@ -134,97 +171,96 @@ export default function DenoiserWorkspace({
 
         <GlassCard title="Output Encoding">
           <SettingRow label="Output Format">
-            <select
+            <GlassSelect
+              label="Output Format"
               value={outputFormat}
-              onChange={(e) => setOutputFormat(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="Keep Original">Keep Original Format</option>
-              <option value="PNG">PNG</option>
-              <option value="JPG">JPG</option>
-              <option value="WEBP">WEBP</option>
-            </select>
+              onValueChange={setOutputFormat}
+              items={[
+                { value: "Keep Original", label: "Keep Original Format" },
+                { value: "PNG", label: "PNG" },
+                { value: "JPG", label: "JPG" },
+                { value: "WEBP", label: "WEBP" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
         <CollapsibleGlassCard title="Hardware, Threads & Naming" defaultOpen={false}>
           <SettingRow label="Suffix">
-            <input
-              type="text"
+            <GlassInput
+              label="Custom Suffix"
               placeholder="_denoised"
               value={customSuffix}
-              onChange={(e) => setCustomSuffix(e.target.value)}
-              className="liquid-input w-full rounded-xl px-3 py-1.5 text-[12px]"
+              onValueChange={setCustomSuffix}
             />
           </SettingRow>
 
           <SettingRow label="If File Exists">
-            <select
+            <GlassSelect
+              label="If File Exists"
               value={conflictPolicy}
-              onChange={(e) => setConflictPolicy(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="overwrite">Overwrite existing</option>
-              <option value="skip">Skip existing</option>
-              <option value="rename">Auto-rename (_1, _2)</option>
-            </select>
+              onValueChange={setConflictPolicy}
+              items={[
+                { value: "overwrite", label: "Overwrite existing" },
+                { value: "skip", label: "Skip existing" },
+                { value: "rename", label: "Auto-rename (_1, _2)" },
+              ]}
+            />
           </SettingRow>
 
           <SettingRow label="VRAM Tile Size">
-            <select
+            <GlassSelect
+              label="VRAM Tile Size"
               value={tileSize}
-              onChange={(e) => setTileSize(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              {(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              onValueChange={setTileSize}
+              items={(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => ({
+                value: t,
+                label: t,
+              }))}
+            />
           </SettingRow>
 
           <SettingRow label="Compute GPU">
-            <select
+            <GlassSelect
+              label="Compute GPU"
               value={gpuId}
-              onChange={(e) => setGpuId(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="auto">Auto (Best Vulkan GPU)</option>
-              {(bootstrap?.gpus || []).map((g, idx) => (
-                <option key={g} value={String(idx)}>
-                  GPU {idx}: {g}
-                </option>
-              ))}
-              <option value="-1">CPU Fallback (-1)</option>
-            </select>
+              onValueChange={setGpuId}
+              items={deviceItems}
+            />
           </SettingRow>
 
           <SettingRow label="Thread Spec (-j)">
-            <select
+            <GlassSelect
+              label="Thread Spec"
               value={threadSpec}
-              onChange={(e) => setThreadSpec(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="1:2:2">1:2:2 (Balanced Default)</option>
-              <option value="2:4:4">2:4:4 (Fast NVMe / VRAM)</option>
-              <option value="1:1:1">1:1:1 (Low Memory)</option>
-            </select>
+              onValueChange={setThreadSpec}
+              items={[
+                { value: "1:2:2", label: "1:2:2 (Balanced Default)" },
+                { value: "2:4:4", label: "2:4:4 (Fast NVMe / VRAM)" },
+                { value: "1:1:1", label: "1:1:1 (Low Memory)" },
+              ]}
+            />
           </SettingRow>
 
           <GlassSwitch checked={ttaMode} onChange={setTtaMode} label="Enable TTA 8-Pass Ensemble" />
         </CollapsibleGlassCard>
       </div>
 
-      <button
-        type="button"
-        disabled={isBusy || selectedCount === 0 || !outputDir}
+      <Button
+        variant="filled"
+        size="lg"
+        loading={isBusy}
+        icon={<Eraser />}
+        disabled={isBusy || selectedCount === 0 || !outputDir || cpuUnsupported}
         onClick={handleLaunch}
-        className="liquid-hero-btn w-full rounded-2xl py-3 text-[14px] font-bold text-white flex items-center justify-center gap-2 cursor-pointer shrink-0"
+        className="w-full shrink-0"
       >
-        <Eraser className="w-4 h-4" />
-        <span>{isBusy ? "Denoising..." : `Denoise ${selectedCount || ""} Image${selectedCount === 1 ? "" : "s"}`}</span>
-      </button>
-    </div>
+        {isBusy
+          ? "Denoising..."
+          : cpuUnsupported
+          ? "CPU compute not supported"
+          : `Denoise ${selectedCount || ""} Image${selectedCount === 1 ? "" : "s"}`}
+      </Button>
+    </GlassPanel>
   );
 }

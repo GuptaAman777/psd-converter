@@ -1,4 +1,4 @@
-# ImageTool v7.5 — PSD & AI Upscaler and Denoiser 
+# ImageTool v7.6 — PSD & AI Upscaler and Denoiser
 
 [![Python Version](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![UI Stack](https://img.shields.io/badge/UI-React%2019%20%2B%20FastAPI%20%2B%20WebView2-0a84ff.svg)](https://github.com/GuptaAman777/psd-converter)
@@ -13,22 +13,19 @@ An offline, hardware-accelerated desktop application for batch format conversion
 
 ---
 
-## What's New in v7.5
+## What's New in v7.6
 
-* **JaNai AI Workspace (`Ctrl+4`)**: Dedicated Manga & Illustration NCNN Vulkan upscaler (`ncnn` Python runtime + `numpy`) supporting 22 curated models across `SPAN`, `FDAT`, `ESRGAN 4x`, and `ESRGAN 2x`, with reflect-padded tile inference, overlap blending, alpha channel preservation, and 16-bit PNG normalization.
-* **On-Demand MangaJaNai & IllustrationJaNai Downloads**: Weights (`~.param` + `.bin`) are no longer bundled in the installer or repository; install only the models you use directly inside **Additional AI Model Packs** from GitHub Releases (`v1.0.0`).
-* **Smart Auto Detect & Custom 2-Pass Workflows**:
-  * **MangaJaNai Auto Detect**: Analyzes grayscale vs. color artwork per file, snaps to resolution tiers (`1200p`–`2048p`), and pairs with `IllustrationJaNai V3` (`SPAN-S`, `FDAT-M`, `FDAT-XL`) and `2x`/`4x` scale options.
-  * **Workflow Presets & Builder**: Five built-in presets plus a persistent Custom Workflow editor supporting 2-pass chained upscaling/denoising.
-  * **Queue Routing Inspector**: Click any queued item to inspect its detected resolution, color classification, and exact pass-by-pass model routing before or after analysis.
-* **Multi-Batch Before/After Compare**: Retains comparison sets across multiple conversion/upscale batches with a batch switcher, automatic missing-file detection, and one-click removal for deleted outputs.
-* **Smoothed ETA & Progress HUD Appearance**: Unified fractional-progress ETA smoothing across all workers, plus a **Settings** toggle between translucent and opaque Progress HUD backgrounds.
+* **Dynamic GPU & CPU Compute Switcher**: Automatically detects host CPU names/cores and Vulkan GPUs, adds a top dock pill to toggle between Vulkan GPU and CPU Compute, lets users assign the exact CPU core count, and automatically disables CPU mode for unsupported engines (`Waifu2x`, `SRMD`) while running CPU inference cleanly on `JaNai AI`, `Real-ESRGAN`, and `Real-CUGAN`.
+* **Settings → Appearance, Liquid Glass Toggle & Custom Colour**: Dedicated **Appearance** tab with an independent **Liquid Glass UI** toggle (off by default for crisp opaque readability), 6 built-in themes plus a **Custom Colour** picker that auto-generates dark surface/border/hover shades, and an expandable **Advanced** optics/HUD control panel.
+* **Toggle-to-Undo Workflow Presets**: Clicking an active Converter preset pill (`Web WEBP`, `Archival PNG`, `PSD Layers`, `PDF Pages`) toggles it off and restores defaults.
+* **Scrollable Modals & Native Save As Logs**: Fixed vertical scrolling inside oversized modals (such as `Additional AI Model Packs`), and updated Activity Logs **TXT** export to prompt a native Windows Save As dialog via the desktop bridge.
+* **Changelog & Compare Viewer Upgrades**: Added [CHANGELOG.md](CHANGELOG.md), scroll-wheel & pinch zoom + click-drag panning in the comparison viewer, and expanded automated verification to 34 tests.
 
 ---
 
 ## Core Capabilities
 
-* **Modern Desktop Interface**: Hardware-accelerated Edge WebView2 host with 6 live themes (`Blue`, `Red Crimson`, `Black (OLED Dark)`, `Purple Cyberpunk`, `Green Emerald`, `Amber Sunset`), native drag-and-drop, and per-tab keyboard shortcuts (`Ctrl+1` to `Ctrl+6`).
+* **Modern Desktop Interface**: Hardware-accelerated Edge WebView2 host with 6 built-in themes (`Blue`, `Red (Crimson)`, `Black (OLED Dark)`, `Purple (Cyberpunk)`, `Green (Emerald)`, `Amber (Sunset)`) plus auto-shaded Custom Colour mode, optional Liquid Glass UI, native drag-and-drop, and per-tab keyboard shortcuts (`Ctrl+1` to `Ctrl+6`).
 * **Neural NCNN Super-Resolution & Denoising**:
   * **JaNai NCNN (`Ctrl+4`)**: 22 MangaJaNai & IllustrationJaNai Vulkan models (`SPAN`, `FDAT`, `ESRGAN`) with single-model, auto-routing, and 2-pass chained workflows.
   * **Upscayl / Real-ESRGAN (`upscayl-bin` 2025-12-07 + `realesrgan-ncnn-vulkan`)**: Built-in `AnimeVideoV3`, `RealESRGAN+`, `RealESRNet+`, `Classic ESRGAN`, plus 11 curated community packs (`4x-UltraSharp`, `4x-Remacri`, `Digital Art 4x`, `4x-Nomos8kSC`, `Uniscale Restore`, etc.).
@@ -79,7 +76,7 @@ psd-converter/
 │   │   ├── denoiser_thread.py   # Multi-engine 1x denoising & Grain Preserve blending
 │   │   └── stitcher_thread.py   # Vertical/horizontal/grid stitcher & safe chunking
 │   └── utils/                   # Thread-safe settings, ETA tracker, hardware diagnostics, logger, updater
-└── tests/test_app_suite.py      # Automated 33-test unit, API & engine verification suite
+└── tests/test_app_suite.py      # Automated 34-test unit, API & engine verification suite
 ```
 
 ---

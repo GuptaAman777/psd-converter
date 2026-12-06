@@ -1,7 +1,22 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Wand2, Download } from "lucide-react";
-import { GlassCard, CollapsibleGlassCard, SettingRow, GlassSwitch } from "./GlassPrimitives";
-import { AI_ENGINES, getGroupedModelOptions } from "../utils/aiModels";
+import {
+  GlassPanel,
+  GlassCard,
+  CollapsibleGlassCard,
+  SettingRow,
+  GlassSwitch,
+  GlassSelect,
+  GlassInput,
+  Button,
+  SegmentedControl,
+} from "./GlassPrimitives";
+import {
+  buildComputeDeviceItems,
+  buildComputeEngineItems,
+  CPU_UNSUPPORTED_UPSCALER_ENGINES,
+  getGroupedModelOptions,
+} from "../utils/aiModels";
 
 const MODEL_META = {
   realesr: {
@@ -52,9 +67,28 @@ export default function UpscalerWorkspace({
   const [customSuffix, setCustomSuffix] = useState("");
   const [conflictPolicy, setConflictPolicy] = useState("overwrite");
   const [tileSize, setTileSize] = useState("Auto (0)");
-  const [gpuId, setGpuId] = useState("auto");
+  const globalComputeMode = bootstrap
+    ? bootstrap.settings?.compute_device === "cpu" || !bootstrap.vulkan_support
+      ? "cpu"
+      : "gpu"
+    : "gpu";
+  const [gpuId, setGpuId] = useState(globalComputeMode === "cpu" ? "-1" : "auto");
+  const lastGlobalCompute = useRef(bootstrap ? globalComputeMode : null);
+  useEffect(() => {
+    if (!bootstrap) return;
+    if (globalComputeMode !== lastGlobalCompute.current) {
+      lastGlobalCompute.current = globalComputeMode;
+      setGpuId(globalComputeMode === "cpu" ? "-1" : "auto");
+    }
+  }, [bootstrap, globalComputeMode]);
+
   const [threadSpec, setThreadSpec] = useState("1:2:2");
   const [ttaMode, setTtaMode] = useState(false);
+
+  const isCpuMode = gpuId === "-1" || (gpuId === "auto" && globalComputeMode === "cpu");
+  const cpuUnsupported = isCpuMode && CPU_UNSUPPORTED_UPSCALER_ENGINES.has(model);
+  const engineItems = useMemo(() => buildComputeEngineItems(isCpuMode), [isCpuMode]);
+  const deviceItems = useMemo(() => buildComputeDeviceItems(bootstrap), [bootstrap]);
 
   const modelGroups = useMemo(
     () => getGroupedModelOptions(model, bootstrap?.model_catalog || []),
@@ -148,203 +182,189 @@ export default function UpscalerWorkspace({
     });
   };
 
+  const variantGroups = useMemo(
+    () => modelGroups.map((g) => ({ label: g.group, options: g.items })),
+    [modelGroups]
+  );
+
   return (
-    <div className="liquid-panel rounded-2xl sm:rounded-3xl p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[356px] xl:w-[404px] 2xl:w-[440px] shrink-0 lg:h-full overflow-hidden">
+    <GlassPanel className="p-3 sm:p-4 flex flex-col gap-2.5 sm:gap-3 w-full lg:w-[378px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full">
       <div className="lg:flex-1 lg:overflow-y-auto lg:pr-1 space-y-2.5 sm:space-y-3">
         <GlassCard
-          title="Neural Architecture & Scale"
+          title="Model & Scale"
           rightHeader={
             onOpenModelManager && (
-              <button
-                type="button"
+              <Button
+                size="sm"
+                tint="var(--accent-hover)"
+                icon={<Download />}
                 onClick={onOpenModelManager}
                 title="Download additional NCNN AI models"
-                className="liquid-pill-btn rounded-full px-2.5 py-1 text-[10.5px] font-semibold text-[var(--accent-hover)] flex items-center gap-1 cursor-pointer"
+                className="whitespace-nowrap shrink-0"
               >
-                <Download className="w-3 h-3" />
-                <span>More Models</span>
-              </button>
+                More Models
+              </Button>
             )
           }
         >
           <SettingRow label="AI Engine">
-            <select
+            <GlassSelect
+              label="AI Engine"
               value={model}
-              onChange={(e) => handleModelChange(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12px] sm:text-[12.5px] font-medium"
-            >
-              {AI_ENGINES.map((eng) => (
-                <option key={eng.value} value={eng.value}>
-                  {eng.label}
-                </option>
-              ))}
-            </select>
+              onValueChange={handleModelChange}
+              items={engineItems}
+            />
           </SettingRow>
+          {cpuUnsupported && (
+            <div
+              data-testid="upscaler-cpu-unsupported"
+              className="rounded-xl bg-rose-500/15 border border-rose-400/30 px-2.5 py-1.5 text-[11px] text-rose-200"
+            >
+              CPU compute not supported for {model.toUpperCase()}. Pick Upscayl / Real-ESRGAN, Real-CUGAN, or switch back to Vulkan GPU.
+            </div>
+          )}
 
           <SettingRow label="Model Variant">
-            <select
+            <GlassSelect
+              label="Model Variant"
               value={styleModel}
-              onChange={(e) => setStyleModel(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              {modelGroups.map((grp) => (
-                <optgroup key={grp.group} label={grp.group}>
-                  {grp.items.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
+              onValueChange={setStyleModel}
+              groups={variantGroups}
+            />
           </SettingRow>
 
           {noiseOptions && (
             <SettingRow label="Denoise Level">
-              <select
-                value={noiseLevel}
-                onChange={(e) => setNoiseLevel(Number(e.target.value))}
-                className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-              >
-                {noiseOptions.map((o) => (
-                  <option key={o.val} value={o.val}>
-                    {o.lbl}
-                  </option>
-                ))}
-              </select>
+              <GlassSelect
+                label="Denoise Level"
+                value={String(noiseLevel)}
+                onValueChange={(v) => setNoiseLevel(Number(v))}
+                items={noiseOptions.map((o) => ({ value: String(o.val), label: o.lbl }))}
+              />
             </SettingRow>
           )}
 
           {model === "realcugan" && (
             <SettingRow label="SyncGap (-c)" hint="Tile seam sync">
-              <select
-                value={syncgapMode}
-                onChange={(e) => setSyncgapMode(Number(e.target.value))}
-                className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-              >
-                <option value={3}>3 — Balanced / Default</option>
-                <option value={2}>2 — Ultra-Precise Sync</option>
-                <option value={1}>1 — Light Sync</option>
-                <option value={0}>0 — No SyncGap</option>
-              </select>
+              <GlassSelect
+                label="SyncGap"
+                value={String(syncgapMode)}
+                onValueChange={(v) => setSyncgapMode(Number(v))}
+                items={[
+                  { value: "3", label: "3 — Balanced / Default" },
+                  { value: "2", label: "2 — Ultra-Precise Sync" },
+                  { value: "1", label: "1 — Light Sync" },
+                  { value: "0", label: "0 — No SyncGap" },
+                ]}
+              />
             </SettingRow>
           )}
 
           <SettingRow label="Scale Factor">
-            <div className="flex gap-1.5">
-              {scaleChoices.map((s) => {
-                const active = scale === s;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setScale(s)}
-                    className={`flex-1 py-1.5 rounded-xl text-[12px] font-bold transition-all cursor-pointer border ${
-                      active
-                        ? "bg-[var(--accent)] text-white border-white/30 shadow-[0_0_16px_var(--accent-soft)]"
-                        : "liquid-pill-btn text-white/75"
-                    }`}
-                  >
-                    {s}
-                  </button>
-                );
-              })}
+            <div className="max-w-full overflow-x-auto no-scrollbar">
+              <SegmentedControl
+                aria-label="Upscale factor"
+                size="sm"
+                items={scaleChoices.map((s) => ({ value: s, label: s }))}
+                value={scale}
+                onValueChange={setScale}
+                style={{
+                  "--lg-tab-width": `${Math.min(64, Math.floor(184 / Math.max(1, scaleChoices.length)))}px`,
+                  "--lg-thumb-inset": "2px",
+                  "--lg-lens-grow-x": "4px",
+                  "--lg-lens-grow-y": "4px",
+                }}
+              />
             </div>
           </SettingRow>
 
           <SettingRow label="SSAA / Target" hint="Post Lanczos fit">
-            <select
+            <GlassSelect
+              label="SSAA / Target"
               value={postResizeMode}
-              onChange={(e) => setPostResizeMode(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="Native">Native Full Scale</option>
-              <option value="50% SSAA">50% SSAA (Crisp Anti-Aliased)</option>
-              <option value="1920px Max Width">1920px Max Width (1080p Fit)</option>
-              <option value="2560px Max Width">2560px Max Width (1440p Fit)</option>
-              <option value="3840px Max Width">3840px Max Width (4K Fit)</option>
-            </select>
+              onValueChange={setPostResizeMode}
+              items={[
+                { value: "Native", label: "Native Full Scale" },
+                { value: "50% SSAA", label: "50% SSAA (Crisp Anti-Aliased)" },
+                { value: "1920px Max Width", label: "1920px Max Width (1080p Fit)" },
+                { value: "2560px Max Width", label: "2560px Max Width (1440p Fit)" },
+                { value: "3840px Max Width", label: "3840px Max Width (4K Fit)" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
         <GlassCard title="Output Encoding">
           <SettingRow label="Output Format">
-            <select
+            <GlassSelect
+              label="Output Format"
               value={outputFormat}
-              onChange={(e) => setOutputFormat(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-2 text-[12.5px]"
-            >
-              <option value="Keep Original">Keep Original Format</option>
-              <option value="PNG">PNG</option>
-              <option value="JPG">JPG</option>
-              <option value="WEBP">WEBP</option>
-            </select>
+              onValueChange={setOutputFormat}
+              items={[
+                { value: "Keep Original", label: "Keep Original Format" },
+                { value: "PNG", label: "PNG" },
+                { value: "JPG", label: "JPG" },
+                { value: "WEBP", label: "WEBP" },
+              ]}
+            />
           </SettingRow>
         </GlassCard>
 
         <CollapsibleGlassCard title="Hardware, Threads & Naming" defaultOpen={false}>
           <SettingRow label="Custom Suffix">
-            <input
-              type="text"
+            <GlassInput
+              label="Custom Suffix"
               placeholder={`Default (_${scale})`}
               value={customSuffix}
-              onChange={(e) => setCustomSuffix(e.target.value)}
-              className="liquid-input w-full rounded-xl px-3 py-1.5 text-[12px]"
+              onValueChange={setCustomSuffix}
             />
           </SettingRow>
 
           <SettingRow label="If File Exists">
-            <select
+            <GlassSelect
+              label="If File Exists"
               value={conflictPolicy}
-              onChange={(e) => setConflictPolicy(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="overwrite">Overwrite existing</option>
-              <option value="skip">Skip existing</option>
-              <option value="rename">Auto-rename (_1, _2)</option>
-            </select>
+              onValueChange={setConflictPolicy}
+              items={[
+                { value: "overwrite", label: "Overwrite existing" },
+                { value: "skip", label: "Skip existing" },
+                { value: "rename", label: "Auto-rename (_1, _2)" },
+              ]}
+            />
           </SettingRow>
 
           <SettingRow label="VRAM Tile Size">
-            <select
+            <GlassSelect
+              label="VRAM Tile Size"
               value={tileSize}
-              onChange={(e) => setTileSize(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              {(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              onValueChange={setTileSize}
+              items={(bootstrap?.formats?.tile_sizes || ["Auto (0)", "64", "100", "200", "400"]).map((t) => ({
+                value: t,
+                label: t,
+              }))}
+            />
           </SettingRow>
 
           <SettingRow label="Compute GPU">
-            <select
+            <GlassSelect
+              label="Compute GPU"
               value={gpuId}
-              onChange={(e) => setGpuId(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="auto">Auto (Best Vulkan GPU)</option>
-              {(bootstrap?.gpus || []).map((g, idx) => (
-                <option key={g} value={String(idx)}>
-                  GPU {idx}: {g}
-                </option>
-              ))}
-              <option value="-1">CPU Fallback (-1)</option>
-            </select>
+              onValueChange={setGpuId}
+              items={deviceItems}
+            />
           </SettingRow>
 
           <SettingRow label="Thread Spec (-j)">
-            <select
+            <GlassSelect
+              label="Thread Spec"
               value={threadSpec}
-              onChange={(e) => setThreadSpec(e.target.value)}
-              className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-            >
-              <option value="1:2:2">1:2:2 (Balanced Default)</option>
-              <option value="2:4:4">2:4:4 (Fast NVMe / VRAM)</option>
-              <option value="1:1:1">1:1:1 (Low Memory)</option>
-            </select>
+              onValueChange={setThreadSpec}
+              items={[
+                { value: "1:2:2", label: "1:2:2 (Balanced Default)" },
+                { value: "2:4:4", label: "2:4:4 (Fast NVMe / VRAM)" },
+                { value: "1:1:1", label: "1:1:1 (Low Memory)" },
+              ]}
+            />
           </SettingRow>
 
           <GlassSwitch
@@ -356,15 +376,21 @@ export default function UpscalerWorkspace({
         </CollapsibleGlassCard>
       </div>
 
-      <button
-        type="button"
-        disabled={isBusy || selectedCount === 0 || !outputDir}
+      <Button
+        variant="filled"
+        size="lg"
+        loading={isBusy}
+        icon={<Wand2 />}
+        disabled={isBusy || selectedCount === 0 || !outputDir || cpuUnsupported}
         onClick={handleLaunch}
-        className="liquid-hero-btn w-full rounded-2xl py-3 text-[14px] font-bold text-white flex items-center justify-center gap-2 cursor-pointer shrink-0"
+        className="w-full shrink-0"
       >
-        <Wand2 className="w-4 h-4" />
-        <span>{isBusy ? "Upscaling..." : `Upscale ${selectedCount || ""} Image${selectedCount === 1 ? "" : "s"} (${scale})`}</span>
-      </button>
-    </div>
+        {isBusy
+          ? "Upscaling..."
+          : cpuUnsupported
+          ? "CPU compute not supported"
+          : `Upscale ${selectedCount || ""} Image${selectedCount === 1 ? "" : "s"} (${scale})`}
+      </Button>
+    </GlassPanel>
   );
 }

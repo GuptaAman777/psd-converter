@@ -87,3 +87,35 @@ export function getGroupedModelOptions(engine, modelCatalog = []) {
 
   return [...base, ...customGroups];
 }
+
+export const CPU_UNSUPPORTED_UPSCALER_ENGINES = new Set(["waifu2x", "srmd"]);
+
+export function buildComputeEngineItems(isCpu = false) {
+  return AI_ENGINES.map((eng) => {
+    const unsupported = isCpu && CPU_UNSUPPORTED_UPSCALER_ENGINES.has(eng.value);
+    const shortTitle = eng.label.split(" — ")[0];
+    return {
+      value: eng.value,
+      label: unsupported ? `${shortTitle} — CPU compute not supported` : eng.label,
+      disabled: unsupported,
+    };
+  });
+}
+
+export function buildComputeDeviceItems(bootstrap, compactCpuLabel = false) {
+  const cpuShort = bootstrap?.cpu_info?.short_name || "CPU";
+  const cores = bootstrap?.cpu_info?.cores;
+  return [
+    { value: "auto", label: compactCpuLabel ? "Auto GPU" : "Auto (Best Vulkan GPU)" },
+    ...(bootstrap?.gpus || []).map((g, idx) => ({
+      value: String(idx),
+      label: compactCpuLabel ? `GPU ${idx}: ${g.slice(0, 18)}` : `GPU ${idx}: ${g}`,
+    })),
+    {
+      value: "-1",
+      label: compactCpuLabel
+        ? `${cpuShort} (-1)`
+        : `${cpuShort} (CPU -1${cores ? ` • ${cores} Cores` : ""})`,
+    },
+  ];
+}

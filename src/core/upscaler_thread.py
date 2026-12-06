@@ -7,6 +7,7 @@ from PIL import Image
 
 from src.core.ncnn_runner import (
     build_esr_command, cleanup_stage_files, prepare_ncnn_stage,
+    resolve_cli_thread_spec, run_ncnn_python_esr_cpu,
     run_ncnn_process, sanitize_ncnn_gpu_args, save_high_quality_image
 )
 from src.utils.helpers import calculate_progress_info, EtaTracker, get_tool_info, normalize_ncnn_format, resolve_conflict_path
@@ -22,7 +23,7 @@ class UpscalerThread(WorkerThread):
                  keep_format=True, output_format="PNG", noise_level=0, style_model="models-cunet",
                  tile_size=0, tta_mode=False, gpu_id="auto",
                  custom_suffix="", conflict_policy="overwrite", syncgap_mode=3,
-                 thread_spec="1:2:2", post_resize_mode="Native"):
+                 thread_spec="1:2:2", post_resize_mode="Native", cpu_threads=0):
         super().__init__()
         self.files = selected_files
         self.output_dir = output_dir
@@ -35,6 +36,7 @@ class UpscalerThread(WorkerThread):
         self.tile_size = int(tile_size or 0)
         self.tta_mode = bool(tta_mode)
         self.gpu_id = str(gpu_id or "auto")
+        self.cpu_threads = int(cpu_threads or 0)
         self.custom_suffix = custom_suffix
         self.conflict_policy = conflict_policy
         self.syncgap_mode = int(syncgap_mode if syncgap_mode is not None else 3)
@@ -296,31 +298,53 @@ class UpscalerThread(WorkerThread):
                 self._update_progress_info(min(99, overall), sub_status=f"Current image: {sub_pct:.0f}%", units=units_done)
 
             pass1_scale = 4 if needs_two_pass_8x else scale_factor
-            cmd, exe_dir = self._build_engine_cmd(
-                model_type, stage["ncnn_input"], stage["ncnn_output"], stage["ncnn_format"], pass1_scale
-            )
-            if self.tile_size > 0:
-                cmd.extend(["-t", str(self.tile_size)])
-            if self.thread_spec and self.thread_spec != "1:2:2":
-                cmd.extend(["-j", self.thread_spec])
-            if self.tta_mode:
-                cmd.append("-x")
+            is_cpu = self.gpu_id.strip() == "-1"
+            is_esr = model_type not in ("waifu2x", "realcugan", "srmd")
+            if is_cpu and model_type in ("waifu2x", "srmd"):
+                raise Exception(f"{model_type.upper()} does not support CPU compute.")
 
             if self._is_cancelled():
                 return None
 
-            returncode, err_text = run_ncnn_process(
-                cmd, exe_dir, self._is_cancelled,
-                progress_callback=_on_sub_progress,
-                process_setter=self._set_process,
-                timeout=600
-            )
-            if self._is_cancelled():
-                return None
-            if returncode != 0:
-                raise Exception(f"Upscaler process error (code {returncode}): {err_text}")
-            if not os.path.exists(stage["ncnn_output"]):
-                raise Exception(f"Upscaler did not produce output file: {err_text}")
+            if is_cpu and is_esr:
+                ok = run_ncnn_python_esr_cpu(
+                    stage["ncnn_input"],
+                    stage["ncnn_output"],
+                    self.style_model,
+                    pass1_scale,
+                    tile_size=self.tile_size,
+                    cpu_threads=self.cpu_threads,
+                    is_cancelled_fn=self._is_cancelled,
+                    progress_callback=_on_sub_progress,
+                )
+                if not ok or self._is_cancelled():
+                    return None
+                if not os.path.exists(stage["ncnn_output"]):
+                    raise Exception("Upscaler CPU inference did not produce output file.")
+            else:
+                cmd, exe_dir = self._build_engine_cmd(
+                    model_type, stage["ncnn_input"], stage["ncnn_output"], stage["ncnn_format"], pass1_scale
+                )
+                if self.tile_size > 0:
+                    cmd.extend(["-t", str(self.tile_size)])
+                eff_thread = resolve_cli_thread_spec(self.thread_spec, self.cpu_threads, is_cpu=is_cpu)
+                if eff_thread and eff_thread != "1:2:2":
+                    cmd.extend(["-j", eff_thread])
+                if self.tta_mode:
+                    cmd.append("-x")
+
+                returncode, err_text = run_ncnn_process(
+                    cmd, exe_dir, self._is_cancelled,
+                    progress_callback=_on_sub_progress,
+                    process_setter=self._set_process,
+                    timeout=600
+                )
+                if self._is_cancelled():
+                    return None
+                if returncode != 0:
+                    raise Exception(f"Upscaler process error (code {returncode}): {err_text}")
+                if not os.path.exists(stage["ncnn_output"]):
+                    raise Exception(f"Upscaler did not produce output file: {err_text}")
 
             # 8x workflow on 4x-native engines: second neural 2x pass (or Lanczos if already huge)
             if needs_two_pass_8x:
@@ -329,20 +353,37 @@ class UpscalerThread(WorkerThread):
                 if mw * mh <= 3200 * 3200:
                     pass2_out = os.path.join(self.temp_dir, f"up8x_{uuid.uuid4().hex[:8]}.png")
                     stage["temp_files"].append(pass2_out)
-                    pass2_cmd, pass2_dir = self._build_engine_cmd(
-                        model_type if model_type != "esr" else "esr",
-                        stage["ncnn_output"], pass2_out, "png", 2
-                    )
-                    if self.tile_size > 0:
-                        pass2_cmd.extend(["-t", str(self.tile_size)])
-                    rc2, err2 = run_ncnn_process(
-                        pass2_cmd, pass2_dir, self._is_cancelled,
-                        progress_callback=_on_sub_progress,
-                        process_setter=self._set_process,
-                        timeout=600
-                    )
-                    if rc2 == 0 and os.path.exists(pass2_out):
-                        stage["ncnn_output"] = pass2_out
+                    if is_cpu and is_esr:
+                        ok2 = run_ncnn_python_esr_cpu(
+                            stage["ncnn_output"],
+                            pass2_out,
+                            self.style_model,
+                            2,
+                            tile_size=self.tile_size,
+                            cpu_threads=self.cpu_threads,
+                            is_cancelled_fn=self._is_cancelled,
+                            progress_callback=_on_sub_progress,
+                        )
+                        if ok2 and os.path.exists(pass2_out):
+                            stage["ncnn_output"] = pass2_out
+                    else:
+                        pass2_cmd, pass2_dir = self._build_engine_cmd(
+                            model_type if model_type != "esr" else "esr",
+                            stage["ncnn_output"], pass2_out, "png", 2
+                        )
+                        if self.tile_size > 0:
+                            pass2_cmd.extend(["-t", str(self.tile_size)])
+                        eff_thread = resolve_cli_thread_spec(self.thread_spec, self.cpu_threads, is_cpu=is_cpu)
+                        if eff_thread and eff_thread != "1:2:2":
+                            pass2_cmd.extend(["-j", eff_thread])
+                        rc2, err2 = run_ncnn_process(
+                            pass2_cmd, pass2_dir, self._is_cancelled,
+                            progress_callback=_on_sub_progress,
+                            process_setter=self._set_process,
+                            timeout=600
+                        )
+                        if rc2 == 0 and os.path.exists(pass2_out):
+                            stage["ncnn_output"] = pass2_out
                 else:
                     stage["needs_finalize"] = True
 

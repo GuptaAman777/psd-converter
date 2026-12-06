@@ -6,8 +6,8 @@ from src.core.signals import WorkerThread, Signal
 from PIL import Image
 
 from src.core.ncnn_runner import (
-    cleanup_stage_files, prepare_ncnn_stage, run_ncnn_process,
-    sanitize_ncnn_gpu_args, save_high_quality_image
+    cleanup_stage_files, prepare_ncnn_stage, resolve_cli_thread_spec,
+    run_ncnn_process, sanitize_ncnn_gpu_args, save_high_quality_image
 )
 from src.utils.helpers import calculate_progress_info, EtaTracker, get_tool_info, normalize_ncnn_format, resolve_conflict_path
 
@@ -21,7 +21,7 @@ class DenoiserThread(WorkerThread):
 
     def __init__(self, files, output_dir, noise_level=1, model="anime", keep_format=True, output_format="PNG",
                  engine="waifu2x", tile_size=0, tta_mode=False, gpu_id="auto",
-                 custom_suffix="_denoised", conflict_policy="overwrite", thread_spec="1:2:2", blend_pct=100):
+                 custom_suffix="_denoised", conflict_policy="overwrite", thread_spec="1:2:2", blend_pct=100, cpu_threads=0):
         super().__init__()
         self.files = files
         self.output_dir = output_dir
@@ -33,6 +33,7 @@ class DenoiserThread(WorkerThread):
         self.tile_size = int(tile_size or 0)
         self.tta_mode = bool(tta_mode)
         self.gpu_id = str(gpu_id or "auto")
+        self.cpu_threads = int(cpu_threads or 0)
         self.custom_suffix = str(custom_suffix or "_denoised")
         self.conflict_policy = str(conflict_policy or "overwrite")
         self.thread_spec = str(thread_spec or "1:2:2")
@@ -170,6 +171,10 @@ class DenoiserThread(WorkerThread):
             out_for_cmd = stage["ncnn_output"]
             out_format = stage["ncnn_format"]
 
+            is_cpu = self.gpu_id.strip() == "-1"
+            if is_cpu and self.engine in ("waifu2x", "srmd"):
+                raise Exception(f"{self.engine.upper()} does not support CPU compute.")
+
             if self.engine == "realcugan":
                 exe_path, exe_dir = get_tool_info("realcugan")
                 if not os.path.exists(exe_path):
@@ -206,8 +211,9 @@ class DenoiserThread(WorkerThread):
 
             if self.tile_size > 0:
                 cmd.extend(["-t", str(self.tile_size)])
-            if self.thread_spec and self.thread_spec != "1:2:2":
-                cmd.extend(["-j", self.thread_spec])
+            eff_thread = resolve_cli_thread_spec(self.thread_spec, self.cpu_threads, is_cpu=is_cpu)
+            if eff_thread and eff_thread != "1:2:2":
+                cmd.extend(["-j", eff_thread])
             if self.tta_mode:
                 cmd.append("-x")
 

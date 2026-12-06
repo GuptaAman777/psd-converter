@@ -64,6 +64,43 @@ export async function nativeBrowseFolder() {
   return "";
 }
 
+export async function nativeSaveTextFile(content, defaultFilename = "imagetool_logs.txt") {
+  if (window.pywebview?.api?.save_text_file) {
+    return await window.pywebview.api.save_text_file(content, defaultFilename);
+  }
+  if (typeof window.showSaveFilePicker === "function") {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: defaultFilename,
+        types: [
+          {
+            description: "Text Files",
+            accept: { "text/plain": [".txt"] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      return { saved: true, cancelled: false, path: handle.name || defaultFilename };
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        return { saved: false, cancelled: true, path: "" };
+      }
+    }
+  }
+  const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = defaultFilename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { saved: true, cancelled: false, path: defaultFilename };
+}
+
 export async function openFolderInOS(folderPath) {
   if (window.pywebview?.api?.open_folder) {
     return await window.pywebview.api.open_folder(folderPath);

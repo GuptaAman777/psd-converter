@@ -190,6 +190,61 @@ def detect_gpus(force_refresh=False):
     return list(gpus)
 
 
+_CACHED_CPU_INFO = None
+
+
+def detect_cpu_info():
+    """Return full CPU brand name, clean short badge name, and logical core count."""
+    global _CACHED_CPU_INFO
+    if _CACHED_CPU_INFO is not None:
+        return dict(_CACHED_CPU_INFO)
+
+    full_name = ""
+    if os.name == 'nt':
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                full_name = str(val or "").strip()
+        except Exception:
+            full_name = ""
+
+    if not full_name:
+        try:
+            import platform
+            full_name = str(platform.processor() or "").strip()
+        except Exception:
+            full_name = ""
+
+    if not full_name:
+        full_name = "CPU"
+
+    short_name = full_name
+    for tok in (
+        "(R)", "(TM)", "(C)", "®", "™",
+        "AMD ", "Intel ", "Processor", "CPU",
+    ):
+        short_name = short_name.replace(tok, " ")
+    short_name = re.sub(r'\b\d+-Core\b', '', short_name, flags=re.IGNORECASE)
+    short_name = re.sub(r'\b\d+(?:th|st|nd|rd)\s+Gen\b', '', short_name, flags=re.IGNORECASE)
+    short_name = re.sub(r'\bwith\s+.*$', '', short_name, flags=re.IGNORECASE)
+    short_name = re.sub(r'@.*$', '', short_name)
+    short_name = re.sub(r'\s+', ' ', short_name).strip()
+    if not short_name:
+        short_name = full_name[:28]
+
+    cores = max(1, int(os.cpu_count() or 4))
+    _CACHED_CPU_INFO = {
+        "name": re.sub(r'\s+', ' ', full_name).strip(),
+        "short_name": short_name,
+        "cores": cores,
+    }
+    return dict(_CACHED_CPU_INFO)
+
+
 def get_gpu_combo_items():
     """Build display labels for compute device dropdowns using detected GPUs."""
     items = ["Auto (GPU)"]

@@ -19,6 +19,7 @@ except ImportError:
 
 from src.core.ncnn_runner import (
     build_esr_command, cleanup_stage_files, prepare_ncnn_stage,
+    resolve_cli_thread_spec, run_ncnn_python_esr_cpu,
     run_ncnn_process, sanitize_ncnn_gpu_args, save_high_quality_image
 )
 from src.utils.helpers import (
@@ -238,6 +239,7 @@ class ConverterThread(WorkerThread):
         tile_size = int(self.upscale_settings.get('tile_size', 0))
         tta_mode = bool(self.upscale_settings.get('tta_mode', False))
         gpu_id = str(self.upscale_settings.get('gpu_id', 'auto'))
+        cpu_threads = int(self.upscale_settings.get('cpu_threads', 0) or 0)
         syncgap_mode = int(self.upscale_settings.get('syncgap_mode', 3) or 3)
         thread_spec = str(self.upscale_settings.get('thread_spec', '1:2:2') or '1:2:2')
 
@@ -249,8 +251,12 @@ class ConverterThread(WorkerThread):
         elif model_name == "srmd":
             tool_key = "srmd"
 
+        is_cpu = gpu_id.strip() == "-1"
+        if is_cpu and tool_key in ("waifu2x", "srmd"):
+            raise Exception(f"{tool_key.upper()} does not support CPU compute.")
+
         exe_path, exe_dir = get_tool_info(tool_key)
-        if not os.path.exists(exe_path):
+        if not (is_cpu and tool_key == "esr") and not os.path.exists(exe_path):
             raise Exception(f"AI upscaler not found at: {exe_path}")
 
         dir_name = os.path.dirname(target_image_path)
@@ -276,33 +282,6 @@ class ConverterThread(WorkerThread):
 
         pass1_scale = 4 if (scale_factor == 8 and tool_key != "waifu2x") else scale_factor
 
-        if tool_key == "waifu2x":
-            cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled, "-s", str(pass1_scale), "-n", str(noise_level), "-m", style_model, "-f", stage["ncnn_format"]]
-            cmd.extend(sanitize_ncnn_gpu_args("waifu2x", gpu_id, self.log_signal.emit))
-        elif tool_key == "realcugan":
-            cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled]
-            if style_model == "models-se":
-                cmd.extend(["-n", str(noise_level)])
-            elif style_model == "models-nose":
-                cmd.extend(["-n", "0"])
-            cmd.extend(["-s", str(pass1_scale), "-m", style_model, "-c", str(syncgap_mode), "-f", stage["ncnn_format"]])
-            cmd.extend(sanitize_ncnn_gpu_args("realcugan", gpu_id, self.log_signal.emit))
-        elif tool_key == "srmd":
-            cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled, "-s", str(pass1_scale), "-n", str(noise_level), "-m", "models-srmd", "-f", stage["ncnn_format"]]
-            cmd.extend(sanitize_ncnn_gpu_args("srmd", gpu_id, self.log_signal.emit))
-        else:
-            cmd = build_esr_command(
-                exe_path, exe_dir, stage["ncnn_input"], temp_upscaled,
-                style_model, pass1_scale, stage["ncnn_format"], gpu_id
-            )
-
-        if tile_size > 0:
-            cmd.extend(["-t", str(tile_size)])
-        if thread_spec and thread_spec != "1:2:2":
-            cmd.extend(["-j", thread_spec])
-        if tta_mode:
-            cmd.append("-x")
-
         self.log_signal.emit(f"Upscaling converted output with {tool_key.upper()} ({scale_factor}x)", "INFO")
 
         def _on_sub_progress(sub_pct):
@@ -314,18 +293,62 @@ class ConverterThread(WorkerThread):
             self.progress_signal.emit(min(99, overall), eta_text, f"{speed_text} • Upscaling {sub_pct:.0f}%")
 
         try:
-            returncode, err_text = run_ncnn_process(
-                cmd, exe_dir, self._is_cancelled,
-                progress_callback=_on_sub_progress,
-                process_setter=self._set_process,
-                timeout=600
-            )
-            if self._is_cancelled():
-                return
-            if returncode != 0:
-                raise Exception(f"Upscaler process error (code {returncode}): {err_text}")
-            if not os.path.exists(temp_upscaled):
-                raise Exception("Upscaler finished but output image was not created")
+            if is_cpu and tool_key == "esr":
+                ok = run_ncnn_python_esr_cpu(
+                    stage["ncnn_input"],
+                    temp_upscaled,
+                    style_model,
+                    pass1_scale,
+                    tile_size=tile_size,
+                    cpu_threads=cpu_threads,
+                    is_cancelled_fn=self._is_cancelled,
+                    progress_callback=_on_sub_progress,
+                )
+                if not ok or self._is_cancelled():
+                    return
+                if not os.path.exists(temp_upscaled):
+                    raise Exception("Upscaler CPU inference did not produce output image")
+            else:
+                if tool_key == "waifu2x":
+                    cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled, "-s", str(pass1_scale), "-n", str(noise_level), "-m", style_model, "-f", stage["ncnn_format"]]
+                    cmd.extend(sanitize_ncnn_gpu_args("waifu2x", gpu_id, self.log_signal.emit))
+                elif tool_key == "realcugan":
+                    cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled]
+                    if style_model == "models-se":
+                        cmd.extend(["-n", str(noise_level)])
+                    elif style_model == "models-nose":
+                        cmd.extend(["-n", "0"])
+                    cmd.extend(["-s", str(pass1_scale), "-m", style_model, "-c", str(syncgap_mode), "-f", stage["ncnn_format"]])
+                    cmd.extend(sanitize_ncnn_gpu_args("realcugan", gpu_id, self.log_signal.emit))
+                elif tool_key == "srmd":
+                    cmd = [exe_path, "-i", stage["ncnn_input"], "-o", temp_upscaled, "-s", str(pass1_scale), "-n", str(noise_level), "-m", "models-srmd", "-f", stage["ncnn_format"]]
+                    cmd.extend(sanitize_ncnn_gpu_args("srmd", gpu_id, self.log_signal.emit))
+                else:
+                    cmd = build_esr_command(
+                        exe_path, exe_dir, stage["ncnn_input"], temp_upscaled,
+                        style_model, pass1_scale, stage["ncnn_format"], gpu_id
+                    )
+
+                if tile_size > 0:
+                    cmd.extend(["-t", str(tile_size)])
+                eff_thread = resolve_cli_thread_spec(thread_spec, cpu_threads, is_cpu=is_cpu)
+                if eff_thread and eff_thread != "1:2:2":
+                    cmd.extend(["-j", eff_thread])
+                if tta_mode:
+                    cmd.append("-x")
+
+                returncode, err_text = run_ncnn_process(
+                    cmd, exe_dir, self._is_cancelled,
+                    progress_callback=_on_sub_progress,
+                    process_setter=self._set_process,
+                    timeout=600
+                )
+                if self._is_cancelled():
+                    return
+                if returncode != 0:
+                    raise Exception(f"Upscaler process error (code {returncode}): {err_text}")
+                if not os.path.exists(temp_upscaled):
+                    raise Exception("Upscaler finished but output image was not created")
 
             if stage["needs_finalize"]:
                 with Image.open(temp_upscaled) as out_im:

@@ -9,6 +9,7 @@ from webview.dom import DOMEventHandler
 
 from src.constants import APP_VERSION, INPUT_FORMATS
 from src.server.app import create_app, hub
+from src.utils.helpers import get_data_path
 
 
 def _find_free_port() -> int:
@@ -69,6 +70,29 @@ class DesktopBridge:
             os.startfile(folder_path)
             return True
         return False
+
+    def save_text_file(self, content: str, default_filename: str = "imagetool_logs.txt"):
+        if not self._window:
+            return {"saved": False, "cancelled": True, "path": ""}
+        res = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            save_filename=default_filename or "imagetool_logs.txt",
+            file_types=("Text Files (*.txt)", "All Files (*.*)"),
+        )
+        if not res:
+            return {"saved": False, "cancelled": True, "path": ""}
+        target = str(res[0] if isinstance(res, (list, tuple)) else res)
+        if not target:
+            return {"saved": False, "cancelled": True, "path": ""}
+        try:
+            parent = os.path.dirname(os.path.abspath(target))
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(content or "")
+            return {"saved": True, "cancelled": False, "path": target}
+        except Exception as exc:
+            return {"saved": False, "cancelled": False, "error": str(exc), "path": target}
 
 
 def launch_liquid_studio():
@@ -137,5 +161,11 @@ def launch_liquid_studio():
             pass
 
     win.events.loaded += _on_loaded
-    webview.start(gui="edgechromium", debug=False)
+    webview_cache_dir = os.path.join(get_data_path(), "webview_cache")
+    webview.start(
+        gui="edgechromium",
+        debug=False,
+        private_mode=False,
+        storage_path=webview_cache_dir,
+    )
     server.should_exit = True

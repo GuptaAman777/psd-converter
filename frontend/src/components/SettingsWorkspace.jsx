@@ -1,12 +1,27 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Palette, RefreshCw, Terminal, BookOpen, Check, Trash2, Copy,
+  RefreshCw, Trash2, Copy, RotateCcw,
   Download, Github, Rocket, Search, Keyboard, Lightbulb, SlidersHorizontal, ListOrdered
 } from "lucide-react";
-import { LIQUID_THEMES } from "./LiquidBackdrop";
-import { GlassCard, SettingRow, GlassSwitch } from "./GlassPrimitives";
-import { apiGet, apiPost, openExternalUrl } from "../api/client";
+import {
+  LIQUID_THEMES,
+  APPEARANCE_DEFAULTS,
+  applyThemeCssVars,
+  buildCustomThemePalette,
+  normalizeHexColor,
+} from "./LiquidBackdrop";
+import {
+  GlassPanel,
+  GlassCard,
+  SettingRow,
+  GlassSwitch,
+  GlassSlider,
+  GlassSelect,
+  Button,
+  SegmentedControl,
+  SearchField,
+} from "./GlassPrimitives";
+import { apiGet, apiPost, nativeSaveTextFile, openExternalUrl } from "../api/client";
 
 const MANUAL_SECTIONS = [
   {
@@ -31,7 +46,7 @@ const MANUAL_SECTIONS = [
     ],
     tips: [
       "Use Remove Unchecked to clean skipped items without clearing your active selection.",
-      "Default JPEG, WEBP, PNG, EXIF, and PDF defaults live under Preferences & Themes and sync automatically into new Converter sessions.",
+      "Default JPEG, WEBP, PNG, EXIF, and PDF defaults live under Settings → Preferences, while Liquid Glass, themes, and Custom Colour live under Settings → Appearance.",
     ],
   },
   {
@@ -49,10 +64,10 @@ const MANUAL_SECTIONS = [
       "Expand Naming, Affixes & Conflict Policy for custom prefixes/suffixes, folder tree mirroring, EXIF preservation, or Overwrite/Skip/Auto-rename rules.",
     ],
     controls: [
-      { name: "Workflow Presets", desc: "Web WEBP (85% WEBP, strips EXIF), Archival PNG (Lvl 6, keeps EXIF), PSD Layers (PNG + layer folders), and PDF Pages (PNG + all pages)." },
+      { name: "Workflow Presets", desc: "Web WEBP (85% WEBP, strips EXIF), Archival PNG (Lvl 6, keeps EXIF), PSD Layers (PNG + layer folders), and PDF Pages (PNG + all pages). Click an active preset again to undo and restore defaults." },
       { name: "Alpha Matte Flattening", desc: "When outputting JPEG, BMP, or PDF, pick White, Black, Neutral Gray, or a Custom Hex matte so transparent PNG/PSD pixels never turn black." },
       { name: "PSD Layer Extraction", desc: "Creates a subfolder per PSD and skips children inside hidden parent groups automatically. Toggle Include Composite and Keep Raw Names." },
-      { name: "Inline AI Super-Resolution", desc: "Optionally chains Real-ESRGAN, Real-CUGAN, Waifu2x, or SRMD right after conversion (check Force if Vulkan probe needs manual override)." },
+      { name: "Inline AI Super-Resolution", desc: "Optionally chains Real-ESRGAN, Real-CUGAN, Waifu2x, or SRMD right after conversion (Real-ESRGAN & Real-CUGAN also support CPU compute; check Force if needed)." },
     ],
     tips: [
       "Nearest resampling preserves crisp pixel-art edges without blurring; Lanczos gives the sharpest downscaling for photos.",
@@ -116,7 +131,7 @@ const MANUAL_SECTIONS = [
     jumpTab: "janai",
     jumpLabel: "Open JaNai AI",
     overview:
-      "Runs 22 specialized MangaJaNai V1 and IllustrationJaNai V3 Vulkan models (SPAN, FDAT, ESRGAN 2x/4x) via native NCNN with zero CPU fallbacks.",
+      "Runs 22 specialized MangaJaNai V1 and IllustrationJaNai V3 NCNN models (SPAN, FDAT, ESRGAN 2x/4x) accelerated via Vulkan GPU with full CPU compute support.",
     steps: [
       "Pick a Model Family matching your artwork: FDAT (transformers for rich illustration), SPAN (ultra-fast 2x illustration), or MangaJaNai ESRGAN (2x/4x screentone & ink scans).",
       "Choose a specific Detail/Denoise or scan resolution preset (1200p–2048p). Models present in local `ncnn/` load immediately; others can be downloaded from GitHub on demand.",
@@ -200,9 +215,9 @@ const MANUAL_SECTIONS = [
     ],
     controls: [
       { name: "Keyboard Shortcuts", desc: "Ctrl+1 Converter • Ctrl+2 AI Upscaler • Ctrl+3 AI Denoiser • Ctrl+4 JaNai AI • Ctrl+5 Stitcher • Ctrl+6 Settings & Manuals • Ctrl+B Before/After Compare." },
-      { name: "Multi-GPU & CPU (-1)", desc: "Select GPU 0, GPU 1, etc. for laptops with dual iGPU/dGPU setups, or force CPU Fallback (-1) for compatibility debugging." },
-      { name: "Preferences & Themes", desc: "Switch between 6 color themes and persist default JPEG/WEBP/PNG/EXIF/PDF settings in local settings.json." },
-      { name: "Activity Logs & Updates", desc: "Filter live INFO/SUCCESS/WARNING/ERROR/TERMINAL logs, export imagetool_logs.txt, and check GitHub releases for GuptaAman777/psd-converter." },
+      { name: "Multi-GPU & CPU Compute Switcher", desc: "Click the top-right hardware pill (showing your active GPU or CPU name) to switch globally between Vulkan GPU and CPU Compute, and assign CPU cores/threads. Unsupported CPU models (Waifu2x & SRMD) are disabled automatically when CPU mode is active." },
+      { name: "Appearance, Liquid Glass & Custom Colour", desc: "Open Settings → Appearance to toggle Liquid Glass UI On/Off (off by default), pick from 6 built-in themes or a Custom Colour with automatic dark shades, and expand Advanced optics/blur controls." },
+      { name: "Activity Logs & Updates", desc: "Filter live INFO/SUCCESS/WARNING/ERROR/TERMINAL logs, click TXT for a native Save As file prompt, and check GitHub releases for GuptaAman777/psd-converter." },
     ],
     tips: [
       "If an AI upscale fails on an enormous input (>8000px), reduce VRAM Tile Size from Auto (0) down to 100 or 64 and retry.",
@@ -229,6 +244,37 @@ export default function SettingsWorkspace({
   const [logSearch, setLogSearch] = useState("");
   const [updateInfo, setUpdateInfo] = useState(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const themeScrollRef = useRef(null);
+  const guideScrollRef = useRef(null);
+
+  useEffect(() => {
+    const cleanups = [themeScrollRef.current, guideScrollRef.current]
+      .filter(Boolean)
+      .map((el) => {
+        const onWheel = (e) => {
+          if (el.scrollWidth <= el.clientWidth) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault();
+            el.scrollBy({ left: e.deltaY, behavior: "smooth" });
+          }
+        };
+        el.addEventListener("wheel", onWheel, { passive: false });
+        return () => el.removeEventListener("wheel", onWheel);
+      });
+    return () => cleanups.forEach((fn) => fn());
+  }, [subTab]);
+
+  useEffect(() => {
+    themeScrollRef.current
+      ?.querySelector(".lg-tab[data-selected]")
+      ?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [activeTheme, subTab]);
+
+  useEffect(() => {
+    guideScrollRef.current
+      ?.querySelector(".lg-tab[data-selected]")
+      ?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  }, [guideIdx, subTab]);
 
   const saved = bootstrap?.settings || {};
   const [jpegQ, setJpegQ] = useState(saved.jpeg_quality || "High");
@@ -239,7 +285,39 @@ export default function SettingsWorkspace({
   const [pdfQ, setPdfQ] = useState(saved.pdf_quality || "High");
   const [confirmInstall, setConfirmInstall] = useState(saved.confirm_model_install !== false);
   const [confirmDelete, setConfirmDelete] = useState(saved.confirm_model_delete !== false);
+  const [uiLiquidGlass, setUiLiquidGlass] = useState(saved.ui_liquid_glass === true);
+  const [uiAppearanceAdvanced, setUiAppearanceAdvanced] = useState(saved.ui_appearance_advanced === true);
+  const [uiCustomColor, setUiCustomColor] = useState(
+    normalizeHexColor(saved.ui_custom_color || APPEARANCE_DEFAULTS.ui_custom_color)
+  );
   const [progressLiquidGlass, setProgressLiquidGlass] = useState(saved.progress_liquid_glass !== false);
+  const [uiGlassBlur, setUiGlassBlur] = useState(
+    typeof saved.ui_glass_blur === "number" ? saved.ui_glass_blur : APPEARANCE_DEFAULTS.ui_glass_blur
+  );
+  const [uiMenuBlur, setUiMenuBlur] = useState(
+    typeof saved.ui_menu_blur === "number" ? saved.ui_menu_blur : APPEARANCE_DEFAULTS.ui_menu_blur
+  );
+  const [uiGlassBend, setUiGlassBend] = useState(
+    typeof saved.ui_glass_bend === "number" ? saved.ui_glass_bend : APPEARANCE_DEFAULTS.ui_glass_bend
+  );
+  const [uiGlassDispersion, setUiGlassDispersion] = useState(
+    typeof saved.ui_glass_dispersion === "number"
+      ? saved.ui_glass_dispersion
+      : APPEARANCE_DEFAULTS.ui_glass_dispersion
+  );
+  const [uiRimShine, setUiRimShine] = useState(
+    typeof saved.ui_rim_shine === "number" ? saved.ui_rim_shine : APPEARANCE_DEFAULTS.ui_rim_shine
+  );
+  const [uiCornerShape, setUiCornerShape] = useState(
+    saved.ui_corner_shape === "squircle" ? "squircle" : APPEARANCE_DEFAULTS.ui_corner_shape
+  );
+  const appearanceTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!bootstrap?.settings) return;
@@ -252,11 +330,72 @@ export default function SettingsWorkspace({
     if (s.pdf_quality) setPdfQ(s.pdf_quality);
     if (typeof s.confirm_model_install === "boolean") setConfirmInstall(s.confirm_model_install);
     if (typeof s.confirm_model_delete === "boolean") setConfirmDelete(s.confirm_model_delete);
+    if (typeof s.ui_liquid_glass === "boolean") setUiLiquidGlass(s.ui_liquid_glass);
+    if (typeof s.ui_appearance_advanced === "boolean") setUiAppearanceAdvanced(s.ui_appearance_advanced);
+    if (typeof s.ui_custom_color === "string") setUiCustomColor(normalizeHexColor(s.ui_custom_color));
     if (typeof s.progress_liquid_glass === "boolean") setProgressLiquidGlass(s.progress_liquid_glass);
+    if (typeof s.ui_glass_blur === "number") setUiGlassBlur(s.ui_glass_blur);
+    if (typeof s.ui_menu_blur === "number") setUiMenuBlur(s.ui_menu_blur);
+    if (typeof s.ui_glass_bend === "number") setUiGlassBend(s.ui_glass_bend);
+    if (typeof s.ui_glass_dispersion === "number") setUiGlassDispersion(s.ui_glass_dispersion);
+    if (typeof s.ui_rim_shine === "number") setUiRimShine(s.ui_rim_shine);
+    if (s.ui_corner_shape === "squircle" || s.ui_corner_shape === "round") {
+      setUiCornerShape(s.ui_corner_shape);
+    }
   }, [bootstrap?.settings]);
 
   const savePref = (patch) => {
     onSaveSettings(patch);
+  };
+
+  const customPalette = useMemo(() => buildCustomThemePalette(uiCustomColor), [uiCustomColor]);
+
+  const updateAppearance = (patch, immediate = false) => {
+    const nextAppearance = {
+      ui_liquid_glass: uiLiquidGlass,
+      ui_custom_color: uiCustomColor,
+      ui_glass_blur: uiGlassBlur,
+      ui_menu_blur: uiMenuBlur,
+      ui_glass_bend: uiGlassBend,
+      ui_glass_dispersion: uiGlassDispersion,
+      ui_rim_shine: uiRimShine,
+      ui_corner_shape: uiCornerShape,
+      ...patch,
+    };
+    if ("ui_liquid_glass" in patch) setUiLiquidGlass(patch.ui_liquid_glass);
+    if ("ui_custom_color" in patch) setUiCustomColor(normalizeHexColor(patch.ui_custom_color));
+    if ("ui_glass_blur" in patch) setUiGlassBlur(patch.ui_glass_blur);
+    if ("ui_menu_blur" in patch) setUiMenuBlur(patch.ui_menu_blur);
+    if ("ui_glass_bend" in patch) setUiGlassBend(patch.ui_glass_bend);
+    if ("ui_glass_dispersion" in patch) setUiGlassDispersion(patch.ui_glass_dispersion);
+    if ("ui_rim_shine" in patch) setUiRimShine(patch.ui_rim_shine);
+    if ("ui_corner_shape" in patch) setUiCornerShape(patch.ui_corner_shape);
+
+    const effectiveTheme = "theme" in patch ? patch.theme : activeTheme;
+    applyThemeCssVars(effectiveTheme, { ...(bootstrap?.settings || {}), ...nextAppearance });
+
+    if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current);
+    if (immediate) {
+      onSaveSettings(patch);
+    } else {
+      appearanceTimerRef.current = setTimeout(() => {
+        onSaveSettings(patch);
+      }, 250);
+    }
+  };
+
+  const handleCustomColorChange = (rawHex) => {
+    const cleanHex = normalizeHexColor(rawHex, uiCustomColor);
+    setUiCustomColor(cleanHex);
+    if (activeTheme !== "Custom") {
+      onChangeTheme("Custom");
+    }
+    updateAppearance({ theme: "Custom", ui_custom_color: cleanHex }, false);
+  };
+
+  const resetAppearance = () => {
+    const { ui_appearance_advanced: _adv, ...opticsDefaults } = APPEARANCE_DEFAULTS;
+    updateAppearance(opticsDefaults, true);
   };
 
   const checkUpdates = async () => {
@@ -289,13 +428,15 @@ export default function SettingsWorkspace({
     return true;
   });
 
-  const exportLogsTxt = () => {
+  const [txtSavedNotice, setTxtSavedNotice] = useState(false);
+
+  const exportLogsTxt = async () => {
     const content = filteredLogs.map((l) => `[${l.timestamp}] [${l.level}] ${l.message}`).join("\n");
-    const blob = new Blob([content], { type: "text/plain" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "imagetool_logs.txt";
-    a.click();
+    const res = await nativeSaveTextFile(content, "imagetool_logs.txt");
+    if (res?.saved) {
+      setTxtSavedNotice(true);
+      setTimeout(() => setTxtSavedNotice(false), 2000);
+    }
   };
 
   const matchedManualIndices = useMemo(() => {
@@ -327,128 +468,324 @@ export default function SettingsWorkspace({
   const activeGuide = MANUAL_SECTIONS[guideIdx] || MANUAL_SECTIONS[0];
 
   return (
-    <div className="liquid-panel rounded-2xl sm:rounded-3xl p-3 sm:p-5 lg:h-full flex flex-col gap-3 sm:gap-4 overflow-hidden">
-      {/* Sub-navigation Segmented Pill */}
-      <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-black/30 border border-white/10 w-full sm:w-fit">
-        {[
-          { id: "prefs", label: "Preferences & Themes", Icon: Palette },
-          { id: "updates", label: "Updates", Icon: RefreshCw },
-          { id: "logs", label: "Activity Logs", Icon: Terminal },
-          { id: "about", label: "Manual & About", Icon: BookOpen },
-        ].map(({ id, label, Icon }) => {
-          const active = subTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSubTab(id)}
-              className={`relative px-3 sm:px-4 py-1.5 rounded-full text-[11.5px] sm:text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer ${
-                active ? "text-white" : "text-white/60 hover:text-white"
-              }`}
-            >
-              {active && (
-                <motion.div
-                  layoutId="settingsSubTabPill"
-                  transition={{ type: "spring", stiffness: 450, damping: 32 }}
-                  className="absolute inset-0 rounded-full bg-[var(--accent)] shadow"
-                />
-              )}
-              <Icon className="w-3.5 h-3.5 relative z-10" />
-              <span className="relative z-10">{label}</span>
-            </button>
-          );
-        })}
+    <GlassPanel className="p-3 sm:p-5 lg:h-full flex flex-col gap-3 sm:gap-4">
+      {/* Sub-navigation Segmented Control */}
+      <div className="no-scrollbar overflow-x-auto lg:overflow-visible max-w-full py-1 px-1">
+        <SegmentedControl
+          aria-label="Settings section"
+          value={subTab}
+          onValueChange={setSubTab}
+          items={[
+            { value: "prefs", label: "Preferences" },
+            { value: "appearance", label: "Appearance" },
+            { value: "updates", label: "Updates" },
+            { value: "logs", label: "Activity Logs" },
+            { value: "about", label: "Manual & About" },
+          ]}
+          style={{
+            "--lg-tab-width": "clamp(108px, 11.5vw, 134px)",
+            "--lg-thumb-inset": "2px",
+            "--lg-lens-grow-x": "14px",
+            "--lg-lens-grow-y": "10px",
+          }}
+        />
       </div>
 
       {/* Body */}
       <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1 space-y-3 sm:space-y-3.5">
-        {subTab === "prefs" && (
+        {subTab === "appearance" && (
           <>
-            <GlassCard title="Appearance & Themes">
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
-                {Object.entries(LIQUID_THEMES).map(([name, pal]) => {
-                  const active = activeTheme === name;
-                  return (
-                    <button
-                      key={name}
-                      type="button"
-                      onClick={() => onChangeTheme(name)}
-                      className={`liquid-card rounded-2xl p-3 text-left flex items-center justify-between gap-2 cursor-pointer ${
-                        active ? "ring-2 ring-[var(--accent)]" : ""
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="w-5 h-5 rounded-full shrink-0 border border-white/30 shadow-md"
-                          style={{
-                            background: `linear-gradient(135deg, ${pal.heroStart || pal.accentHover}, ${pal.heroEnd || pal.accent})`,
-                            boxShadow: `0 0 12px ${pal.accentSoft}`,
-                          }}
-                        />
-                        <span className="text-[12.5px] font-semibold text-white truncate">{name}</span>
-                      </div>
-                      {active && <Check className="w-4 h-4 text-[var(--accent-hover)] shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="pt-2.5 mt-1 border-t border-white/10">
+            <GlassCard
+              title="Liquid Glass UI"
+              badge={uiLiquidGlass ? "On" : "Off"}
+              rightHeader={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<RotateCcw />}
+                  onClick={resetAppearance}
+                >
+                  Reset Defaults
+                </Button>
+              }
+            >
+              <div className="space-y-2.5">
                 <GlassSwitch
-                  checked={progressLiquidGlass}
-                  onChange={(val) => {
-                    setProgressLiquidGlass(val);
-                    savePref({ progress_liquid_glass: val });
-                  }}
-                  label="Progress Bar Liquid Glass Effect"
-                  sublabel="Use translucent frosted glass on floating progress & completion cards (disable for solid opaque)"
+                  checked={uiLiquidGlass}
+                  onChange={(val) => updateAppearance({ ui_liquid_glass: val }, true)}
+                  label="Enable Liquid Glass Across Whole UI"
+                  sublabel="Applies frosted translucency, light bending & specular rims across panels, menus, dock & controls (off by default)"
                 />
+                <div className="pt-2.5 border-t border-white/10">
+                  <GlassSwitch
+                    checked={uiAppearanceAdvanced}
+                    onChange={(val) => {
+                      setUiAppearanceAdvanced(val);
+                      savePref({ ui_appearance_advanced: val });
+                    }}
+                    label="Advanced"
+                    sublabel="Show fine-tuned glass blur, light bend, dispersion, rim shine, corner style & progress HUD controls"
+                  />
+                </div>
               </div>
             </GlassCard>
+
+            <GlassCard
+              title="Color Themes"
+              badge={activeTheme === "Custom" ? `Custom (${customPalette.accent.toUpperCase()})` : activeTheme}
+            >
+              <div
+                ref={themeScrollRef}
+                className="no-scrollbar overflow-x-auto py-3 px-2 -mx-1"
+              >
+                <div className="inline-flex min-w-full justify-start sm:justify-center px-2">
+                  <SegmentedControl
+                    aria-label="Color themes"
+                    size="lg"
+                    value={activeTheme}
+                    onValueChange={onChangeTheme}
+                    items={[
+                      ...Object.entries(LIQUID_THEMES).map(([name, pal]) => ({
+                        value: name,
+                        label: (
+                          <span className="inline-flex items-center justify-center gap-2 px-1">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/35"
+                              style={{
+                                background: `linear-gradient(135deg, ${pal.heroStart || pal.accentHover}, ${pal.heroEnd || pal.accent})`,
+                                boxShadow: `0 0 10px ${pal.accentSoft}`,
+                              }}
+                            />
+                            <span className="truncate">{name}</span>
+                          </span>
+                        ),
+                      })),
+                      {
+                        value: "Custom",
+                        label: (
+                          <span className="inline-flex items-center justify-center gap-2 px-1">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/35"
+                              style={{
+                                background: `linear-gradient(135deg, ${customPalette.heroStart}, ${customPalette.heroEnd})`,
+                                boxShadow: `0 0 10px ${customPalette.accentSoft}`,
+                              }}
+                            />
+                            <span className="truncate">Custom Colour</span>
+                          </span>
+                        ),
+                      },
+                    ]}
+                    style={{
+                      "--lg-tab-width": "clamp(154px, 14.5vw, 178px)",
+                      "--lg-thumb-inset": "2px",
+                      "--lg-lens-grow-x": "20px",
+                      "--lg-lens-grow-y": "14px",
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2.5 mt-1 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-[12px] font-medium text-white/90">Custom Colour</div>
+                  <div className="text-[10.5px] text-white/50">
+                    Pick any colour — background, surface &amp; hover shades adapt automatically
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div
+                    className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-full bg-white/[0.04] border border-white/10"
+                    title="Auto-generated theme shades"
+                  >
+                    {[
+                      { c: customPalette.bgDeep, title: "Deep Background" },
+                      { c: customPalette.surfaceShade, title: "Card Surface" },
+                      { c: customPalette.accent, title: "Primary Accent" },
+                      { c: customPalette.accentHover, title: "Highlight Shade" },
+                    ].map((swatch, idx) => (
+                      <span
+                        key={idx}
+                        title={swatch.title}
+                        className="w-3 h-3 rounded-full border border-white/25"
+                        style={{ backgroundColor: swatch.c }}
+                      />
+                    ))}
+                  </div>
+
+                  <span className="text-[11px] font-mono uppercase text-white/75 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/10 tabular-nums">
+                    {uiCustomColor}
+                  </span>
+
+                  <input
+                    type="color"
+                    aria-label="Pick custom colour"
+                    data-testid="custom-color-picker"
+                    className="swatch-picker w-8 h-8 shrink-0"
+                    value={uiCustomColor}
+                    onChange={(e) => handleCustomColorChange(e.target.value)}
+                  />
+                </div>
+              </div>
+            </GlassCard>
+
+            {uiAppearanceAdvanced && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <GlassCard
+                title="Liquid Glass Optics"
+                badge={uiLiquidGlass ? "Live" : "Disabled"}
+                className={!uiLiquidGlass ? "opacity-55" : ""}
+              >
+                <SettingRow label="Panel Blur">
+                  <div className="flex items-center gap-2.5">
+                    <GlassSlider
+                      label="Panel Blur"
+                      value={uiGlassBlur}
+                      min={2}
+                      max={18}
+                      step={1}
+                      disabled={!uiLiquidGlass}
+                      onChange={(v) => updateAppearance({ ui_glass_blur: v })}
+                    />
+                    <span className="text-[11px] font-mono text-white/65 w-11 text-right tabular-nums shrink-0">
+                      {uiGlassBlur}px
+                    </span>
+                  </div>
+                </SettingRow>
+                <SettingRow label="Menu Blur">
+                  <div className="flex items-center gap-2.5">
+                    <GlassSlider
+                      label="Menu Blur"
+                      value={uiMenuBlur}
+                      min={2}
+                      max={20}
+                      step={1}
+                      disabled={!uiLiquidGlass}
+                      onChange={(v) => updateAppearance({ ui_menu_blur: v })}
+                    />
+                    <span className="text-[11px] font-mono text-white/65 w-11 text-right tabular-nums shrink-0">
+                      {uiMenuBlur}px
+                    </span>
+                  </div>
+                </SettingRow>
+                <SettingRow label="Light Bend">
+                  <div className="flex items-center gap-2.5">
+                    <GlassSlider
+                      label="Light Bend"
+                      value={uiGlassBend}
+                      min={0}
+                      max={6}
+                      step={0.2}
+                      disabled={!uiLiquidGlass}
+                      onChange={(v) => updateAppearance({ ui_glass_bend: Number(v.toFixed(1)) })}
+                    />
+                    <span className="text-[11px] font-mono text-white/65 w-11 text-right tabular-nums shrink-0">
+                      {uiGlassBend.toFixed(1)}
+                    </span>
+                  </div>
+                </SettingRow>
+                <SettingRow label="Dispersion">
+                  <div className="flex items-center gap-2.5">
+                    <GlassSlider
+                      label="Dispersion"
+                      value={uiGlassDispersion}
+                      min={0}
+                      max={3}
+                      step={0.1}
+                      disabled={!uiLiquidGlass}
+                      onChange={(v) => updateAppearance({ ui_glass_dispersion: Number(v.toFixed(1)) })}
+                    />
+                    <span className="text-[11px] font-mono text-white/65 w-11 text-right tabular-nums shrink-0">
+                      {uiGlassDispersion.toFixed(1)}
+                    </span>
+                  </div>
+                </SettingRow>
+                <SettingRow label="Rim Shine">
+                  <div className="flex items-center gap-2.5">
+                    <GlassSlider
+                      label="Rim Shine"
+                      value={uiRimShine}
+                      min={0.1}
+                      max={1}
+                      step={0.02}
+                      disabled={!uiLiquidGlass}
+                      onChange={(v) => updateAppearance({ ui_rim_shine: Number(v.toFixed(2)) })}
+                    />
+                    <span className="text-[11px] font-mono text-white/65 w-11 text-right tabular-nums shrink-0">
+                      {Math.round(uiRimShine * 100)}%
+                    </span>
+                  </div>
+                </SettingRow>
+              </GlassCard>
+
+              <GlassCard title="Surface Style & Effects">
+                <SettingRow label="Corner Style">
+                  <GlassSelect
+                    label="Corner Style"
+                    value={uiCornerShape}
+                    onValueChange={(v) => updateAppearance({ ui_corner_shape: v }, true)}
+                    items={[
+                      { value: "round", label: "Rounded Curve (Default)" },
+                      { value: "squircle", label: "Apple Squircle" },
+                    ]}
+                  />
+                </SettingRow>
+                <div className="pt-2 border-t border-white/10">
+                  <GlassSwitch
+                    checked={progressLiquidGlass}
+                    disabled={!uiLiquidGlass}
+                    onChange={(val) => {
+                      setProgressLiquidGlass(val);
+                      savePref({ progress_liquid_glass: val });
+                    }}
+                    label="Progress Bar Liquid Glass Effect"
+                    sublabel="Use translucent frosted glass on floating progress & completion cards (requires Liquid Glass UI)"
+                  />
+                </div>
+              </GlassCard>
+            </div>
+            )}
+          </>
+        )}
+
+        {subTab === "prefs" && (
+          <>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <GlassCard title="Default Image Encoding">
                 <SettingRow label="JPEG Preset">
-                  <select
+                  <GlassSelect
+                    label="JPEG Preset"
                     value={jpegQ}
-                    onChange={(e) => {
-                      setJpegQ(e.target.value);
-                      savePref({ jpeg_quality: e.target.value });
+                    onValueChange={(v) => {
+                      setJpegQ(v);
+                      savePref({ jpeg_quality: v });
                     }}
-                    className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-                  >
-                    {["Maximum", "High", "Medium", "Low"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    items={["Maximum", "High", "Medium", "Low"].map((v) => ({ value: v, label: v }))}
+                  />
                 </SettingRow>
                 <SettingRow label="WEBP Preset">
-                  <select
+                  <GlassSelect
+                    label="WEBP Preset"
                     value={webpQ}
-                    onChange={(e) => {
-                      setWebpQ(e.target.value);
-                      savePref({ webp_quality: e.target.value });
+                    onValueChange={(v) => {
+                      setWebpQ(v);
+                      savePref({ webp_quality: v });
                     }}
-                    className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-                  >
-                    {["Maximum", "High", "Medium", "Low"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    items={["Maximum", "High", "Medium", "Low"].map((v) => ({ value: v, label: v }))}
+                  />
                 </SettingRow>
                 <SettingRow label="PNG Compress">
-                  <select
+                  <GlassSelect
+                    label="PNG Compress"
                     value={pngC}
-                    onChange={(e) => {
-                      setPngC(e.target.value);
-                      savePref({ png_compression: e.target.value });
+                    onValueChange={(v) => {
+                      setPngC(v);
+                      savePref({ png_compression: v });
                     }}
-                    className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-                  >
-                    {["Maximum", "Normal", "Fast", "None"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    items={["Maximum", "Normal", "Fast", "None"].map((v) => ({ value: v, label: v }))}
+                  />
                 </SettingRow>
                 <GlassSwitch
                   checked={exifDefault}
@@ -462,32 +799,26 @@ export default function SettingsWorkspace({
 
               <GlassCard title="PDF Rasterizer Defaults">
                 <SettingRow label="PDF DPI">
-                  <select
+                  <GlassSelect
+                    label="PDF DPI"
                     value={pdfDpi}
-                    onChange={(e) => {
-                      setPdfDpi(e.target.value);
-                      savePref({ pdf_dpi: e.target.value });
+                    onValueChange={(v) => {
+                      setPdfDpi(v);
+                      savePref({ pdf_dpi: v });
                     }}
-                    className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-                  >
-                    {["72 DPI", "150 DPI", "300 DPI", "600 DPI"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    items={["72 DPI", "150 DPI", "300 DPI", "600 DPI"].map((v) => ({ value: v, label: v }))}
+                  />
                 </SettingRow>
                 <SettingRow label="PDF Quality">
-                  <select
+                  <GlassSelect
+                    label="PDF Quality"
                     value={pdfQ}
-                    onChange={(e) => {
-                      setPdfQ(e.target.value);
-                      savePref({ pdf_quality: e.target.value });
+                    onValueChange={(v) => {
+                      setPdfQ(v);
+                      savePref({ pdf_quality: v });
                     }}
-                    className="liquid-select w-full rounded-xl px-3 py-1.5 text-[12px]"
-                  >
-                    {["High", "Medium", "Low"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                    items={["High", "Medium", "Low"].map((v) => ({ value: v, label: v }))}
+                  />
                 </SettingRow>
               </GlassCard>
             </div>
@@ -496,14 +827,14 @@ export default function SettingsWorkspace({
               <GlassCard
                 title="Downloadable AI Model Packs & Confirmations"
                 rightHeader={
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="filled"
+                    icon={<Download />}
                     onClick={onOpenModelManager}
-                    className="liquid-hero-btn rounded-full px-3.5 py-1 text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Manage Extra Models</span>
-                  </button>
+                    Manage Extra Models
+                  </Button>
                 }
               >
                 <div className="text-[12px] text-white/70 leading-relaxed">
@@ -557,21 +888,21 @@ export default function SettingsWorkspace({
                 </div>
               </div>
               <div className="flex gap-2">
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="filled"
+                  loading={checkingUpdates}
+                  icon={<RefreshCw />}
                   onClick={checkUpdates}
-                  className="liquid-hero-btn rounded-full px-4 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? "animate-spin" : ""}`} />
-                  <span>Check Now</span>
-                </button>
-                <button
-                  type="button"
+                  Check Now
+                </Button>
+                <Button
+                  size="sm"
                   onClick={() => openExternalUrl("https://github.com/GuptaAman777/psd-converter/releases")}
-                  className="liquid-pill-btn rounded-full px-4 py-1.5 text-[12px] font-semibold cursor-pointer"
                 >
                   Open Releases
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -586,54 +917,53 @@ export default function SettingsWorkspace({
         {subTab === "logs" && (
           <GlassCard title="Streaming Activity Console">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {["ALL", "INFO", "SUCCESS", "WARNING", "ERROR", "TERMINAL"].map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setLogLevel(lvl)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
-                      logLevel === lvl
-                        ? "bg-[var(--accent)] text-white"
-                        : "liquid-pill-btn text-white/65"
-                    }`}
-                  >
-                    {lvl}
-                  </button>
-                ))}
+              <div className="no-scrollbar overflow-x-auto max-w-full">
+                <SegmentedControl
+                  aria-label="Filter log level"
+                  size="sm"
+                  value={logLevel}
+                  onValueChange={setLogLevel}
+                  items={["ALL", "INFO", "SUCCESS", "WARNING", "ERROR", "TERMINAL"].map((lvl) => ({
+                    value: lvl,
+                    label: lvl,
+                  }))}
+                  style={{ "--lg-tab-width": "72px" }}
+                />
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
+              <div className="flex flex-wrap items-center gap-2">
+                <SearchField
+                  aria-label="Search logs"
+                  size="sm"
                   placeholder="Search logs..."
                   value={logSearch}
-                  onChange={(e) => setLogSearch(e.target.value)}
-                  className="liquid-input rounded-full px-3 py-1 text-[12px] w-44"
+                  onValueChange={setLogSearch}
+                  className="w-44"
                 />
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  icon={<Copy />}
                   onClick={() => navigator.clipboard?.writeText(filteredLogs.map((l) => `[${l.timestamp}] [${l.level}] ${l.message}`).join("\n"))}
-                  className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] flex items-center gap-1 cursor-pointer"
                 >
-                  <Copy className="w-3 h-3" /> Copy
-                </button>
-                <button
-                  type="button"
+                  Copy
+                </Button>
+                <Button
+                  size="sm"
+                  icon={<Download />}
                   onClick={exportLogsTxt}
-                  className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] flex items-center gap-1 cursor-pointer"
                 >
-                  <Download className="w-3 h-3" /> TXT
-                </button>
-                <button
-                  type="button"
+                  {txtSavedNotice ? "Saved" : "TXT"}
+                </Button>
+                <Button
+                  size="sm"
+                  destructive
+                  icon={<Trash2 />}
                   onClick={() => {
                     apiPost("/api/logs/clear", {});
                     onClearLogs();
                   }}
-                  className="liquid-pill-btn rounded-full px-2.5 py-1 text-[11px] text-rose-300 flex items-center gap-1 cursor-pointer"
                 >
-                  <Trash2 className="w-3 h-3" /> Clear
-                </button>
+                  Clear
+                </Button>
               </div>
             </div>
 
@@ -689,29 +1019,27 @@ export default function SettingsWorkspace({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    icon={<Github />}
                     onClick={() => openExternalUrl("https://github.com/GuptaAman777/psd-converter")}
-                    className="liquid-pill-btn rounded-full px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Github className="w-3.5 h-3.5" />
-                    <span>Repository</span>
-                  </button>
-                  <button
-                    type="button"
+                    Repository
+                  </Button>
+                  <Button
+                    size="sm"
+                    icon={<Rocket />}
                     onClick={() => openExternalUrl("https://github.com/GuptaAman777/psd-converter/releases")}
-                    className="liquid-pill-btn rounded-full px-3.5 py-1.5 text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Rocket className="w-3.5 h-3.5" />
-                    <span>Releases (v5.1–v7.5)</span>
-                  </button>
-                  <button
-                    type="button"
+                    Releases (v5.1–v7.6)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="filled"
                     onClick={() => openExternalUrl("https://github.com/GuptaAman777")}
-                    className="liquid-hero-btn rounded-full px-4 py-1.5 text-[12px] font-semibold cursor-pointer"
                   >
                     @GuptaAman777
-                  </button>
+                  </Button>
                 </div>
               </div>
             </GlassCard>
@@ -742,36 +1070,45 @@ export default function SettingsWorkspace({
             <GlassCard
               title="Manuals & User Guide"
               rightHeader={
-                <div className="relative w-44 sm:w-56">
-                  <Search className="w-3.5 h-3.5 text-white/45 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="Search manual..."
-                    value={manualQuery}
-                    onChange={(e) => setManualQuery(e.target.value)}
-                    className="liquid-input w-full rounded-full pl-8 pr-3 py-1 text-[11.5px]"
-                  />
-                </div>
+                <SearchField
+                  aria-label="Search manual"
+                  size="sm"
+                  placeholder="Search manual..."
+                  value={manualQuery}
+                  onValueChange={setManualQuery}
+                  className="w-44 sm:w-56"
+                />
               }
             >
-              <div className="flex flex-wrap gap-1.5 mb-3">
-                {MANUAL_SECTIONS.map((m, idx) => {
-                  const isMatch = matchedManualIndices.has(idx);
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setGuideIdx(idx)}
-                      className={`rounded-full px-3 sm:px-3.5 py-1.5 text-[11.5px] sm:text-[12px] font-semibold cursor-pointer transition-opacity ${
-                        guideIdx === idx
-                          ? "bg-[var(--accent)] text-white shadow"
-                          : "liquid-pill-btn text-white/75"
-                      } ${!isMatch ? "opacity-35" : ""}`}
-                    >
-                      {m.title}
-                    </button>
-                  );
-                })}
+              <div
+                ref={guideScrollRef}
+                className="no-scrollbar overflow-x-auto py-3 px-2 -mx-1 mb-1"
+              >
+                <div className="inline-flex min-w-full justify-start sm:justify-center px-2">
+                  <SegmentedControl
+                    aria-label="Manual sections"
+                    size="md"
+                    value={activeGuide.id}
+                    onValueChange={(id) => {
+                      const nextIdx = MANUAL_SECTIONS.findIndex((s) => s.id === id);
+                      if (nextIdx >= 0) setGuideIdx(nextIdx);
+                    }}
+                    items={MANUAL_SECTIONS.map((m, idx) => ({
+                      value: m.id,
+                      label: (
+                        <span className={`truncate px-1 ${!matchedManualIndices.has(idx) ? "opacity-35" : ""}`}>
+                          {m.title}
+                        </span>
+                      ),
+                    }))}
+                    style={{
+                      "--lg-tab-width": "clamp(150px, 14vw, 174px)",
+                      "--lg-thumb-inset": "2px",
+                      "--lg-lens-grow-x": "18px",
+                      "--lg-lens-grow-y": "12px",
+                    }}
+                  />
+                </div>
               </div>
 
               {manualQuery.trim() && matchedManualIndices.size === 0 ? (
@@ -797,16 +1134,17 @@ export default function SettingsWorkspace({
                         {activeGuide.overview}
                       </p>
                     </div>
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant="filled"
                       onClick={() => {
                         if (activeGuide.jumpTab === "hardware") onOpenGpuInfo();
                         else onJumpToTab(activeGuide.jumpTab);
                       }}
-                      className="liquid-hero-btn rounded-full px-4 py-1.5 text-[12px] font-semibold shrink-0 cursor-pointer self-start sm:self-center"
+                      className="shrink-0 self-start sm:self-center"
                     >
                       {activeGuide.jumpLabel || "Open"}
-                    </button>
+                    </Button>
                   </div>
 
                   {/* Step-by-Step Workflow + Key Controls Grid */}
@@ -891,6 +1229,6 @@ export default function SettingsWorkspace({
           </>
         )}
       </div>
-    </div>
+    </GlassPanel>
   );
 }

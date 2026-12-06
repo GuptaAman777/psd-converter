@@ -29,6 +29,7 @@ class JanaiUpscalerThread(WorkerThread):
         tile_size=0,
         use_fp16=True,
         gpu_id="auto",
+        cpu_threads=0,
         custom_suffix="",
         conflict_policy="overwrite",
         post_resize_mode="Native",
@@ -45,6 +46,7 @@ class JanaiUpscalerThread(WorkerThread):
         self.tile_size = int(tile_size) if tile_size is not None else 0
         self.use_fp16 = bool(use_fp16)
         self.gpu_id = str(gpu_id or "auto")
+        self.cpu_threads = int(cpu_threads or 0)
         self.custom_suffix = str(custom_suffix or "")
         self.conflict_policy = str(conflict_policy or "overwrite")
         self.post_resize_mode = str(post_resize_mode or "Native")
@@ -76,17 +78,20 @@ class JanaiUpscalerThread(WorkerThread):
         return self.cancelled or not self.running
 
     def _get_network(self, model_id: str, meta: dict, resolved: dict, use_fp16: bool):
-        key = (model_id, bool(use_fp16))
+        import ncnn
+        from src.core.ncnn_runner import resolve_cpu_thread_count
+
+        gpu_count = ncnn.get_gpu_count()
+        gid_str = self.gpu_id.strip().lower()
+        use_vulkan = gpu_count > 0 and gid_str != "-1"
+        threads = resolve_cpu_thread_count(self.cpu_threads) if not use_vulkan else 0
+
+        key = (model_id, bool(use_fp16) if use_vulkan else False, use_vulkan, threads)
         if key in self._net_cache:
             self._net_cache.move_to_end(key)
             return self._net_cache[key]
 
-        import ncnn
-
         net = ncnn.Net()
-        gpu_count = ncnn.get_gpu_count()
-        gid_str = self.gpu_id.strip().lower()
-        use_vulkan = gpu_count > 0 and gid_str != "-1"
         net.opt.use_vulkan_compute = use_vulkan
 
         if use_vulkan:
@@ -103,6 +108,7 @@ class JanaiUpscalerThread(WorkerThread):
             net.opt.use_fp16_storage = bool(use_fp16)
             net.opt.use_fp16_arithmetic = bool(use_fp16)
         else:
+            net.opt.num_threads = threads
             if gid_str != "-1" and gpu_count == 0:
                 self.log_signal.emit("No Vulkan GPU found for ncnn; running on CPU.", "WARNING")
 

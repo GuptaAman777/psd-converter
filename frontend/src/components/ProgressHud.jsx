@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue } from "framer-motion";
 import {
-  Loader2,
   CheckCircle2,
   AlertTriangle,
   X,
@@ -10,10 +9,21 @@ import {
   GripHorizontal,
   LocateFixed,
 } from "lucide-react";
+import { Glass, Button, Progress, Spinner } from "./GlassPrimitives";
 
 function formatBytesMB(bytes) {
   if (!bytes) return "0.00 MB";
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function HudContainer({ liquidGlass, children }) {
+  return liquidGlass ? (
+    <Glass variant="regular" className="p-4 sm:p-4.5" style={{ borderRadius: 24 }}>
+      {children}
+    </Glass>
+  ) : (
+    <div className="opaque-hud rounded-3xl p-4 sm:p-4.5">{children}</div>
+  );
 }
 
 export default function ProgressHud({
@@ -27,13 +37,11 @@ export default function ProgressHud({
   onDismissComplete,
   onDismissError,
 }) {
-  const hudSurface = liquidGlass ? "liquid-dock" : "opaque-hud";
   const constraintsRef = useRef(null);
   const dragX = useMotionValue(0);
   const dragY = useMotionValue(0);
   const [isMoved, setIsMoved] = useState(false);
 
-  // Reset offset to dead-center once no HUD card is visible
   useEffect(() => {
     if (!activeJob && !completion) {
       dragX.set(0);
@@ -55,17 +63,16 @@ export default function ProgressHud({
 
   return (
     <>
-      {/* Viewport-centered bounds container for moveable floating HUD */}
       <div
         ref={constraintsRef}
         className="fixed inset-2 sm:inset-4 z-40 pointer-events-none flex items-center justify-center"
       >
         <AnimatePresence mode="wait">
-          {/* Active Running Progress Floating HUD */}
           {activeJob && (
             <motion.div
               key="active-job-hud"
               data-testid="progress-hud"
+              data-glisse-refraction={liquidGlass ? "on" : "off"}
               drag
               dragConstraints={constraintsRef}
               dragElastic={0.08}
@@ -78,33 +85,31 @@ export default function ProgressHud({
               transition={{ type: "spring", stiffness: 380, damping: 28 }}
               className="pointer-events-auto w-full max-w-[min(92vw,32rem)] cursor-grab active:cursor-grabbing touch-none select-none"
             >
-              <div className={`${hudSurface} rounded-3xl p-4 sm:p-4.5 border border-white/25 shadow-2xl`}>
-                {/* Subtle drag indicator & optional recenter button */}
+              <HudContainer liquidGlass={liquidGlass}>
                 <div
                   onDoubleClick={recenterHud}
                   title="Drag to move • Double-click to recenter"
                   className="flex items-center justify-center relative -mt-1 mb-2.5"
                 >
-                  <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-white/45">
+                  <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/[0.06] text-white/50">
                     <GripHorizontal className="w-3.5 h-3.5" />
                     <span className="text-[10px] font-medium tracking-wide uppercase">Move</span>
                   </div>
                   {isMoved && (
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      icon={<LocateFixed />}
+                      aria-label="Recenter HUD"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={recenterHud}
-                      title="Recenter HUD"
-                      className="absolute right-0 w-6 h-6 rounded-full hover:bg-white/12 flex items-center justify-center text-white/55 hover:text-white cursor-pointer transition-colors"
-                    >
-                      <LocateFixed className="w-3.5 h-3.5" />
-                    </button>
+                      style={{ position: "absolute", right: 0 }}
+                    />
                   )}
                 </div>
 
                 <div className="flex items-center justify-between gap-3 mb-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Loader2 className="w-4 h-4 text-[var(--accent-hover)] animate-spin shrink-0" />
+                    <Spinner size="sm" aria-label="Processing" />
                     <span className="text-[13px] font-bold text-white capitalize truncate">
                       Processing {activeJob.workspace}...
                     </span>
@@ -114,46 +119,43 @@ export default function ProgressHud({
                   </span>
                 </div>
 
-                <div className={`relative h-2.5 rounded-full overflow-hidden mb-2.5 ${liquidGlass ? "bg-white/10" : "bg-white/15"}`}>
-                  <motion.div
-                    className="h-full rounded-full relative overflow-hidden"
-                    animate={{ width: `${Math.max(4, activeJob.percent || 0)}%` }}
-                    transition={{ ease: "easeOut", duration: 0.25 }}
-                    style={{
-                      background: liquidGlass
-                        ? "linear-gradient(90deg, var(--accent), var(--accent-hover))"
-                        : "var(--accent)",
-                      boxShadow: liquidGlass ? "0 0 16px var(--accent-glow)" : "none",
-                    }}
-                  >
-                    {liquidGlass && (
-                      <div className="shimmer-bar absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/40 to-transparent" />
-                    )}
-                  </motion.div>
-                </div>
+                {liquidGlass ? (
+                  <div className="mb-3 pt-0.5">
+                    <Progress aria-label="Job progress" value={activeJob.percent || 0} max={100} />
+                  </div>
+                ) : (
+                  <div className="relative h-2.5 rounded-full overflow-hidden mb-2.5 bg-white/15">
+                    <motion.div
+                      className="h-full rounded-full"
+                      animate={{ width: `${Math.max(4, activeJob.percent || 0)}%` }}
+                      transition={{ ease: "easeOut", duration: 0.25 }}
+                      style={{ background: "var(--accent)" }}
+                    />
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between gap-2 text-[11px] text-white/65">
                   <div className="truncate">
                     {activeJob.eta || "Running..."} {activeJob.speed ? `• ${activeJob.speed}` : ""}
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    destructive
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => onCancel(activeJob.job_id)}
-                    className="liquid-pill-btn rounded-full px-3 py-1 text-[11px] font-semibold text-rose-300 border-rose-400/30 hover:bg-rose-500/25 cursor-pointer shrink-0"
                   >
                     Cancel
-                  </button>
+                  </Button>
                 </div>
-              </div>
+              </HudContainer>
             </motion.div>
           )}
 
-          {/* Completion Glass Capsule */}
           {!activeJob && completion && (
             <motion.div
               key="completion-hud"
               data-testid="completion-hud"
+              data-glisse-refraction={liquidGlass ? "on" : "off"}
               drag
               dragConstraints={constraintsRef}
               dragElastic={0.08}
@@ -166,7 +168,7 @@ export default function ProgressHud({
               transition={{ type: "spring", stiffness: 380, damping: 28 }}
               className="pointer-events-auto w-full max-w-[min(92vw,36rem)] cursor-grab active:cursor-grabbing touch-none select-none"
             >
-              <div className={`${hudSurface} rounded-3xl p-4 sm:p-4.5 border border-emerald-400/35 shadow-2xl`}>
+              <HudContainer liquidGlass={liquidGlass}>
                 <div
                   onDoubleClick={recenterHud}
                   title="Drag to move • Double-click to recenter"
@@ -199,80 +201,77 @@ export default function ProgressHud({
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     {isMoved && (
-                      <button
-                        type="button"
+                      <Button
+                        size="sm"
+                        icon={<LocateFixed />}
+                        aria-label="Recenter HUD"
                         onPointerDown={(e) => e.stopPropagation()}
                         onClick={recenterHud}
-                        title="Recenter HUD"
-                        className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-white/55 hover:text-white cursor-pointer"
-                      >
-                        <LocateFixed className="w-3.5 h-3.5" />
-                      </button>
+                      />
                     )}
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      icon={<X />}
+                      aria-label="Dismiss completion"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={onDismissComplete}
-                      className="w-7 h-7 rounded-full hover:bg-white/10 flex items-center justify-center text-white/55 hover:text-white cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                    />
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 mt-3.5">
                   {completion.pairs && completion.pairs.length > 0 && (
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      icon={<SplitSquareHorizontal />}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => onCompare(completion.pairs, completion)}
-                      className="liquid-pill-btn rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
                     >
-                      <SplitSquareHorizontal className="w-3.5 h-3.5 text-[var(--accent-hover)]" />
-                      <span>Compare Before / After</span>
-                    </button>
+                      Compare Before / After
+                    </Button>
                   )}
                   {completion.output_dir && (
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant="filled"
+                      icon={<FolderOpen />}
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={() => onOpenFolder(completion.output_dir)}
-                      className="liquid-hero-btn rounded-full px-4 py-1.5 text-[12px] font-semibold text-white flex items-center gap-1.5 cursor-pointer"
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                      <span>Open Output Folder</span>
-                    </button>
+                      Open Output Folder
+                    </Button>
                   )}
                 </div>
-              </div>
+              </HudContainer>
             </motion.div>
           )}
         </AnimatePresence>
       </div>
 
-      {/* Error Toast */}
+      {/* Error Warning */}
       <AnimatePresence>
         {errorAlert && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20 }}
-            className={`fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 w-[min(92vw,28rem)] ${hudSurface} rounded-2xl p-4 border border-rose-400/40`}
+            className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 w-[min(92vw,28rem)]"
           >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] font-bold text-white">Processing Warning</div>
-                <div className="text-[11.5px] text-white/75 mt-1 break-words">{errorAlert}</div>
+            <Glass variant="regular" tint="#ff3b30" className="p-4" style={{ borderRadius: 20 }}>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-bold text-white">Processing Warning</div>
+                  <div className="text-[11.5px] text-white/75 mt-1 break-words">{errorAlert}</div>
+                </div>
+                <Button
+                  size="sm"
+                  icon={<X />}
+                  aria-label="Dismiss error"
+                  onClick={onDismissError}
+                />
               </div>
-              <button
-                type="button"
-                onClick={onDismissError}
-                className="text-white/50 hover:text-white cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            </Glass>
           </motion.div>
         )}
       </AnimatePresence>
