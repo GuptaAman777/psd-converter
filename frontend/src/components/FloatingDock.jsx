@@ -14,7 +14,7 @@ const TABS = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-export default function FloatingDock({
+function FloatingDock({
   activeTab,
   onSelectTab,
   version,
@@ -132,7 +132,7 @@ export default function FloatingDock({
               value={activeTab}
               onValueChange={onSelectTab}
               style={{
-                "--lg-tab-width": "clamp(74px, 9.4vw, 118px)",
+                "--lg-tab-width": "clamp(50px, 9.2vw, 118px)",
                 "--lg-thumb-inset": "2px",
                 "--lg-lens-grow-x": "16px",
                 "--lg-lens-grow-y": "10px",
@@ -144,3 +144,5 @@ export default function FloatingDock({
     </header>
   );
 }
+
+export default React.memo(FloatingDock);

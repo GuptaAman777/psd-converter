@@ -161,7 +161,8 @@ def launch_liquid_studio():
             pass
 
     win.events.loaded += _on_loaded
-    webview_cache_dir = os.path.join(get_data_path(), "webview_cache")
+    webview_cache_dir = get_data_path("webview_cache")
+    os.makedirs(webview_cache_dir, exist_ok=True)
     webview.start(
         gui="edgechromium",
         debug=False,

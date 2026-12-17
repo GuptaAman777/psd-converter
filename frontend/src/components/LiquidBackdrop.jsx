@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 export const LIQUID_THEMES = {
   "Blue (Default)": {
@@ -93,6 +93,7 @@ const DEFAULT_SURFACES = {
 export const APPEARANCE_DEFAULTS = {
   ui_liquid_glass: false,
   ui_appearance_advanced: false,
+  progress_liquid_glass: true,
   ui_custom_color: "#38bdf8",
   ui_glass_blur: 8,
   ui_menu_blur: 9,
@@ -231,34 +232,60 @@ export function buildCustomThemePalette(baseHex) {
   };
 }
 
+let _lastAppliedVars = Object.create(null);
+let _lastOpticsKey = "";
+let _opticsRaf = 0;
+let _themeTimer = 0;
+let _themeLastRun = 0;
+let _pendingArgs = null;
+
+const _opticsListeners = new Set();
+const _paletteListeners = new Set();
+
+let _currentBackdropPal = {
+  bgDeep: LIQUID_THEMES["Blue (Default)"].bgDeep,
+  orb1: LIQUID_THEMES["Blue (Default)"].orb1,
+  orb2: LIQUID_THEMES["Blue (Default)"].orb2,
+  orb3: LIQUID_THEMES["Blue (Default)"].orb3,
+  accent: LIQUID_THEMES["Blue (Default)"].accent,
+  accentHover: LIQUID_THEMES["Blue (Default)"].accentHover,
+  accentSoft: LIQUID_THEMES["Blue (Default)"].accentSoft,
+  heroStart: LIQUID_THEMES["Blue (Default)"].heroStart,
+  heroEnd: LIQUID_THEMES["Blue (Default)"].heroEnd,
+};
+
+export function subscribeOptics(fn) {
+  _opticsListeners.add(fn);
+  return () => _opticsListeners.delete(fn);
+}
+
+function scheduleNotifyOptics() {
+  if (_opticsRaf) cancelAnimationFrame(_opticsRaf);
+  _opticsRaf = requestAnimationFrame(() => {
+    _opticsRaf = 0;
+    _opticsListeners.forEach((fn) => fn());
+  });
+}
+
 export function applyThemeCssVars(themeName, settings = {}) {
+  if (_themeTimer) {
+    clearTimeout(_themeTimer);
+    _themeTimer = 0;
+  }
+  _pendingArgs = null;
+  _themeLastRun = performance.now();
   const isCustom = themeName === "Custom";
+  const customHex = settings?.ui_custom_color || APPEARANCE_DEFAULTS.ui_custom_color;
   const pal = isCustom
-    ? buildCustomThemePalette(settings?.ui_custom_color || APPEARANCE_DEFAULTS.ui_custom_color)
+    ? buildCustomThemePalette(customHex)
     : LIQUID_THEMES[themeName] || LIQUID_THEMES["Blue (Default)"];
   const root = document.documentElement;
+  const target = document.body || root;
   const isOled = themeName === "Black (OLED Dark)";
-  root.setAttribute("data-theme", "dark");
-  root.style.setProperty("--accent", pal.accent);
-  root.style.setProperty("--accent-hover", pal.accentHover);
-  root.style.setProperty("--accent-soft", pal.accentSoft);
-  root.style.setProperty("--accent-glow", pal.accentGlow);
-  root.style.setProperty("--hero-start", pal.heroStart || pal.accentHover);
-  root.style.setProperty("--hero-end", pal.heroEnd || pal.accent);
-  root.style.setProperty("--bg-deep", pal.bgDeep);
-  root.style.setProperty("--orb-1", pal.orb1);
-  root.style.setProperty("--orb-2", pal.orb2);
-  root.style.setProperty("--orb-3", pal.orb3);
-  root.style.setProperty("--vignette-bg", pal.vignetteBg || DEFAULT_SURFACES.vignetteBg);
-  root.style.setProperty("--dock-bg", pal.dockBg || DEFAULT_SURFACES.dockBg);
-  root.style.setProperty("--panel-bg", pal.panelBg || DEFAULT_SURFACES.panelBg);
-  root.style.setProperty("--card-bg", pal.cardBg || DEFAULT_SURFACES.cardBg);
-  root.style.setProperty("--pill-bg", pal.pillBg || DEFAULT_SURFACES.pillBg);
-  root.style.setProperty("--input-bg", pal.inputBg || DEFAULT_SURFACES.inputBg);
-  root.style.setProperty("--input-focus-bg", pal.inputFocusBg || DEFAULT_SURFACES.inputFocusBg);
-  root.style.setProperty("--select-option-bg", pal.selectOptionBg || DEFAULT_SURFACES.selectOptionBg);
-  root.style.setProperty("--glass-border", pal.glassBorder || DEFAULT_SURFACES.glassBorder);
-  root.style.setProperty("--glass-specular", pal.glassSpecular || DEFAULT_SURFACES.glassSpecular);
+
+  const setAttrIfChanged = (name, val) => {
+    if (root.getAttribute(name) !== val) root.setAttribute(name, val);
+  };
 
   const glassBlur = Number.isFinite(Number(settings?.ui_glass_blur))
     ? Number(settings.ui_glass_blur)
@@ -284,34 +311,59 @@ export function applyThemeCssVars(themeName, settings = {}) {
   const liquidGlass = settings?.ui_liquid_glass === true;
   const cornerShape = settings?.ui_corner_shape === "squircle" ? "squircle" : "round";
 
-  // Sync documented Glisse optical glass tokens to active studio theme & Appearance controls
-  root.setAttribute("data-theme", "dark");
-  root.setAttribute("data-liquid-glass", liquidGlass ? "on" : "off");
-  root.setAttribute("data-glisse-refraction", liquidGlass ? "on" : "off");
-  root.style.setProperty("--lg-fill", isOled ? "#52525b" : pal.accent);
-  root.style.setProperty("--lg-on", isOled ? "#30d158" : pal.accent);
-  root.style.setProperty("--lg-corner-shape", cornerShape);
+  // Keep attributes on :root updated only on actual state flips so Glisse's
+  // MutationObserver on document.documentElement does not churn on color drags.
+  setAttrIfChanged("data-theme", "dark");
+  setAttrIfChanged("data-liquid-glass", liquidGlass ? "on" : "off");
+  setAttrIfChanged("data-glisse-refraction", liquidGlass ? "on" : "off");
+
+  const vars = {
+    "--accent": pal.accent,
+    "--accent-hover": pal.accentHover,
+    "--accent-soft": pal.accentSoft,
+    "--accent-glow": pal.accentGlow,
+    "--hero-start": pal.heroStart || pal.accentHover,
+    "--hero-end": pal.heroEnd || pal.accent,
+    "--bg-deep": pal.bgDeep,
+    "--orb-1": pal.orb1,
+    "--orb-2": pal.orb2,
+    "--orb-3": pal.orb3,
+    "--vignette-bg": pal.vignetteBg || DEFAULT_SURFACES.vignetteBg,
+    "--dock-bg": pal.dockBg || DEFAULT_SURFACES.dockBg,
+    "--panel-bg": pal.panelBg || DEFAULT_SURFACES.panelBg,
+    "--card-bg": pal.cardBg || DEFAULT_SURFACES.cardBg,
+    "--pill-bg": pal.pillBg || DEFAULT_SURFACES.pillBg,
+    "--input-bg": pal.inputBg || DEFAULT_SURFACES.inputBg,
+    "--input-focus-bg": pal.inputFocusBg || DEFAULT_SURFACES.inputFocusBg,
+    "--select-option-bg": pal.selectOptionBg || DEFAULT_SURFACES.selectOptionBg,
+    "--glass-border": pal.glassBorder || DEFAULT_SURFACES.glassBorder,
+    "--glass-specular": pal.glassSpecular || DEFAULT_SURFACES.glassSpecular,
+    "--lg-fill": isOled ? "#52525b" : pal.accent,
+    "--lg-on": isOled ? "#30d158" : pal.accent,
+    "--lg-corner-shape": cornerShape,
+  };
 
   if (liquidGlass) {
-    root.style.setProperty(
-      "--lg-glass",
-      isOled
-        ? "rgb(12 12 16 / 0.62)"
-        : isCustom
-        ? pal.glassTint
-        : "rgb(26 34 56 / 0.34)"
-    );
-    root.style.setProperty(
-      "--lg-surface",
-      isOled
-        ? "rgb(10 10 13 / 0.78)"
-        : isCustom
-        ? `color-mix(in srgb, ${pal.surfaceShade} 82%, transparent)`
-        : "color-mix(in srgb, var(--bg-deep) 62%, rgb(22 30 52 / 0.76))"
-    );
-    root.style.setProperty("--it-menu-bg", "color-mix(in srgb, var(--bg-deep, #090e1c) 58%, transparent)");
-    root.style.setProperty("--it-menu-rim", "0.42");
-    for (const prop of [
+    vars["--lg-glass"] = isOled
+      ? "rgb(12 12 16 / 0.56)"
+      : isCustom
+      ? pal.glassTint
+      : "rgb(22 30 50 / 0.28)";
+    vars["--lg-surface"] = isOled
+      ? "rgb(10 10 13 / 0.78)"
+      : isCustom
+      ? `color-mix(in srgb, ${pal.surfaceShade} 78%, transparent)`
+      : "color-mix(in srgb, var(--bg-deep) 56%, rgb(22 30 52 / 0.72))";
+    vars["--it-menu-bg"] = "color-mix(in srgb, var(--bg-deep, #090e1c) 36%, transparent)";
+    vars["--it-menu-rim"] = String(rimShine);
+    vars["--lg-segment-thumb"] = "rgb(255 255 255 / 0.15)";
+    vars["--it-glass-blur"] = `${glassBlur}px`;
+    vars["--it-menu-blur"] = `${menuBlur}px`;
+    vars["--lg-glass-bend"] = String(glassBend);
+    vars["--lg-glass-dispersion"] = String(glassDispersion);
+    vars["--lg-rim-shine"] = String(rimShine);
+    vars["--lg-field-shine"] = String(rimShine);
+    for (const k of [
       "--lg-within",
       "--lg-within-active",
       "--lg-glass-clear",
@@ -325,150 +377,211 @@ export function applyThemeCssVars(themeName, settings = {}) {
       "--lg-field-glass-active",
       "--lg-field-outline",
       "--lg-field-shade",
-      "--lg-field-shine",
       "--lg-field-saturate",
       "--lg-field-gain",
       "--lg-saturate",
       "--lg-gain",
-      "--lg-segment-thumb",
     ]) {
-      root.style.removeProperty(prop);
+      vars[k] = null;
     }
-    root.style.setProperty("--it-glass-blur", `${glassBlur}px`);
-    root.style.setProperty("--it-menu-blur", `${menuBlur}px`);
-    root.style.setProperty("--lg-glass-bend", String(glassBend));
-    root.style.setProperty("--lg-glass-dispersion", String(glassDispersion));
-    root.style.setProperty("--lg-rim-shine", String(rimShine));
   } else {
-    root.style.setProperty(
-      "--lg-glass",
-      isOled
-        ? "rgb(14 14 17)"
-        : isCustom
-        ? pal.surfaceShade
-        : "color-mix(in srgb, var(--bg-deep) 78%, #1d263b 22%)"
-    );
-    root.style.setProperty(
-      "--lg-within",
-      isOled
-        ? "rgb(23 23 28)"
-        : isCustom
-        ? pal.withinShade
-        : "color-mix(in srgb, var(--bg-deep) 66%, #29344f 34%)"
-    );
-    root.style.setProperty(
-      "--lg-within-active",
-      isOled
-        ? "rgb(34 34 40)"
-        : isCustom
-        ? pal.withinActiveShade
-        : "color-mix(in srgb, var(--bg-deep) 56%, #364466 44%)"
-    );
-    root.style.setProperty(
-      "--lg-glass-clear",
-      isOled
-        ? "rgb(20 20 25)"
-        : isCustom
-        ? pal.clearShade
-        : "color-mix(in srgb, var(--bg-deep) 72%, #242e47 28%)"
-    );
-    root.style.setProperty(
-      "--lg-glass-clear-active",
-      isOled
-        ? "rgb(30 30 36)"
-        : isCustom
-        ? pal.clearActiveShade
-        : "color-mix(in srgb, var(--bg-deep) 62%, #313e5e 38%)"
-    );
-    root.style.setProperty(
-      "--lg-sidebar-glass",
-      isOled
-        ? "rgb(11 11 14)"
-        : isCustom
-        ? pal.sidebarShade
-        : "color-mix(in srgb, var(--bg-deep) 84%, #171f31 16%)"
-    );
-    root.style.setProperty(
-      "--lg-glass-active",
-      isOled
-        ? "rgb(28 28 34)"
-        : isCustom
-        ? pal.withinActiveShade
-        : "color-mix(in srgb, var(--bg-deep) 64%, #2d3957 36%)"
-    );
-    root.style.setProperty(
-      "--lg-surface",
-      isOled
-        ? "rgb(12 12 15)"
-        : isCustom
-        ? pal.surfaceShade
-        : "color-mix(in srgb, var(--bg-deep) 82%, #1d263b 18%)"
-    );
-    root.style.setProperty(
-      "--lg-dialog-action",
-      isOled
-        ? "rgb(28 28 34)"
-        : isCustom
-        ? pal.withinShade
-        : "color-mix(in srgb, var(--bg-deep) 66%, #29344f 34%)"
-    );
-    root.style.setProperty(
-      "--lg-dialog-action-active",
-      isOled
-        ? "rgb(38 38 45)"
-        : isCustom
-        ? pal.withinActiveShade
-        : "color-mix(in srgb, var(--bg-deep) 56%, #364466 44%)"
-    );
-    root.style.setProperty("--lg-edge", "rgb(255 255 255 / 0.11)");
-    root.style.setProperty(
-      "--lg-field-glass",
-      isOled
-        ? "rgb(20 20 24)"
-        : isCustom
-        ? pal.fieldShade
-        : "color-mix(in srgb, var(--bg-deep) 72%, #232d45 28%)"
-    );
-    root.style.setProperty(
-      "--lg-field-glass-active",
-      isOled
-        ? "rgb(30 30 36)"
-        : isCustom
-        ? pal.withinActiveShade
-        : "color-mix(in srgb, var(--bg-deep) 60%, #303d5e 40%)"
-    );
-    root.style.setProperty("--lg-field-outline", "rgb(255 255 255 / 0.10)");
-    root.style.setProperty("--lg-field-shade", "transparent");
-    root.style.setProperty("--lg-field-shine", "0");
-    root.style.setProperty("--lg-field-saturate", "1");
-    root.style.setProperty("--lg-field-gain", "1");
-    root.style.setProperty("--lg-saturate", "1");
-    root.style.setProperty("--lg-gain", "1");
-    root.style.setProperty("--lg-segment-thumb", "rgb(255 255 255 / 0.14)");
-    root.style.setProperty(
-      "--it-menu-bg",
-      isOled
-        ? "rgb(16 16 20)"
-        : isCustom
-        ? pal.menuShade
-        : "color-mix(in srgb, var(--bg-deep, #090e1c) 84%, #1e283f 16%)"
-    );
-    root.style.setProperty("--it-menu-rim", "0");
-    root.style.setProperty("--it-glass-blur", "0px");
-    root.style.setProperty("--it-menu-blur", "0px");
-    root.style.setProperty("--lg-glass-bend", "0");
-    root.style.setProperty("--lg-glass-dispersion", "0");
-    root.style.setProperty("--lg-rim-shine", "0");
+    vars["--lg-glass"] = isOled
+      ? "rgb(14 14 17)"
+      : isCustom
+      ? pal.surfaceShade
+      : "color-mix(in srgb, var(--bg-deep) 78%, #1d263b 22%)";
+    vars["--lg-within"] = isOled
+      ? "rgb(23 23 28)"
+      : isCustom
+      ? pal.withinShade
+      : "color-mix(in srgb, var(--bg-deep) 66%, #29344f 34%)";
+    vars["--lg-within-active"] = isOled
+      ? "rgb(34 34 40)"
+      : isCustom
+      ? pal.withinActiveShade
+      : "color-mix(in srgb, var(--bg-deep) 56%, #364466 44%)";
+    vars["--lg-glass-clear"] = isOled
+      ? "rgb(20 20 25)"
+      : isCustom
+      ? pal.clearShade
+      : "color-mix(in srgb, var(--bg-deep) 72%, #242e47 28%)";
+    vars["--lg-glass-clear-active"] = isOled
+      ? "rgb(30 30 36)"
+      : isCustom
+      ? pal.clearActiveShade
+      : "color-mix(in srgb, var(--bg-deep) 62%, #313e5e 38%)";
+    vars["--lg-sidebar-glass"] = isOled
+      ? "rgb(11 11 14)"
+      : isCustom
+      ? pal.sidebarShade
+      : "color-mix(in srgb, var(--bg-deep) 84%, #171f31 16%)";
+    vars["--lg-glass-active"] = isOled
+      ? "rgb(28 28 34)"
+      : isCustom
+      ? pal.withinActiveShade
+      : "color-mix(in srgb, var(--bg-deep) 64%, #2d3957 36%)";
+    vars["--lg-surface"] = isOled
+      ? "rgb(12 12 15)"
+      : isCustom
+      ? pal.surfaceShade
+      : "color-mix(in srgb, var(--bg-deep) 82%, #1d263b 18%)";
+    vars["--lg-dialog-action"] = isOled
+      ? "rgb(28 28 34)"
+      : isCustom
+      ? pal.withinShade
+      : "color-mix(in srgb, var(--bg-deep) 66%, #29344f 34%)";
+    vars["--lg-dialog-action-active"] = isOled
+      ? "rgb(38 38 45)"
+      : isCustom
+      ? pal.withinActiveShade
+      : "color-mix(in srgb, var(--bg-deep) 56%, #364466 44%)";
+    vars["--lg-edge"] = "rgb(255 255 255 / 0.11)";
+    vars["--lg-field-glass"] = isOled
+      ? "rgb(20 20 24)"
+      : isCustom
+      ? pal.fieldShade
+      : "color-mix(in srgb, var(--bg-deep) 72%, #232d45 28%)";
+    vars["--lg-field-glass-active"] = isOled
+      ? "rgb(30 30 36)"
+      : isCustom
+      ? pal.withinActiveShade
+      : "color-mix(in srgb, var(--bg-deep) 60%, #303d5e 40%)";
+    vars["--lg-field-outline"] = "rgb(255 255 255 / 0.10)";
+    vars["--lg-field-shade"] = "transparent";
+    vars["--lg-field-shine"] = "0";
+    vars["--lg-field-saturate"] = "1";
+    vars["--lg-field-gain"] = "1";
+    vars["--lg-saturate"] = "1";
+    vars["--lg-gain"] = "1";
+    vars["--lg-segment-thumb"] = "rgb(255 255 255 / 0.10)";
+    vars["--it-menu-bg"] = isOled
+      ? "rgb(16 16 20)"
+      : isCustom
+      ? pal.menuShade
+      : "color-mix(in srgb, var(--bg-deep, #090e1c) 84%, #1e283f 16%)";
+    vars["--it-menu-rim"] = "0";
+    vars["--it-glass-blur"] = "0px";
+    vars["--it-menu-blur"] = "0px";
+    vars["--lg-glass-bend"] = "0";
+    vars["--lg-glass-dispersion"] = "0";
+    vars["--lg-rim-shine"] = "0";
+  }
+
+  let anyChanged = false;
+  for (const [k, v] of Object.entries(vars)) {
+    if (_lastAppliedVars[k] === v) continue;
+    _lastAppliedVars[k] = v;
+    anyChanged = true;
+    if (v === null) target.style.removeProperty(k);
+    else target.style.setProperty(k, v);
+  }
+
+  const nextPal = {
+    bgDeep: pal.bgDeep,
+    orb1: pal.orb1,
+    orb2: pal.orb2,
+    orb3: pal.orb3,
+    accent: pal.accent,
+    accentHover: pal.accentHover,
+    accentSoft: pal.accentSoft,
+    heroStart: pal.heroStart || pal.accentHover,
+    heroEnd: pal.heroEnd || pal.accent,
+    isOled,
+  };
+  if (
+    nextPal.bgDeep !== _currentBackdropPal.bgDeep ||
+    nextPal.orb1 !== _currentBackdropPal.orb1 ||
+    nextPal.orb2 !== _currentBackdropPal.orb2 ||
+    nextPal.orb3 !== _currentBackdropPal.orb3 ||
+    nextPal.accent !== _currentBackdropPal.accent ||
+    nextPal.isOled !== _currentBackdropPal.isOled
+  ) {
+    _currentBackdropPal = nextPal;
+    _paletteListeners.forEach((fn) => fn(nextPal));
+  }
+
+  const opticsKey = `${liquidGlass}|${glassBlur}|${menuBlur}|${glassBend}|${glassDispersion}|${rimShine}|${cornerShape}`;
+  if (opticsKey !== _lastOpticsKey && anyChanged) {
+    _lastOpticsKey = opticsKey;
+    scheduleNotifyOptics();
+  } else {
+    _lastOpticsKey = opticsKey;
   }
 }
 
-export default function LiquidBackdrop({ liquidGlass = false }) {
+export function scheduleThemeCssVars(themeName, settings = {}) {
+  const MIN_INTERVAL_MS = 85;
+  _pendingArgs = [themeName, settings];
+  const now = performance.now();
+  const elapsed = now - _themeLastRun;
+  if (elapsed >= MIN_INTERVAL_MS && !_themeTimer) {
+    _themeLastRun = now;
+    _pendingArgs = null;
+    applyThemeCssVars(themeName, settings);
+    return;
+  }
+  if (_themeTimer) return;
+  _themeTimer = setTimeout(() => {
+    _themeTimer = 0;
+    _themeLastRun = performance.now();
+    if (_pendingArgs) {
+      const [t, s] = _pendingArgs;
+      _pendingArgs = null;
+      applyThemeCssVars(t, s);
+    }
+  }, Math.max(16, MIN_INTERVAL_MS - elapsed));
+}
+
+function svgStopAttrs(colorStr) {
+  const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i.exec(
+    String(colorStr || "").trim()
+  );
+  if (m) {
+    const op = m[4] !== undefined ? m[4] : "1";
+    return `stop-color='rgb(${m[1]},${m[2]},${m[3]})' stop-opacity='${op}'`;
+  }
+  return `stop-color='${colorStr}' stop-opacity='1'`;
+}
+
+function buildBackdropImgUrl(pal) {
+  const vigTop = pal.isOled ? "stop-color='rgb(0,0,0)' stop-opacity='0.6'" : "stop-color='rgb(6,8,16)' stop-opacity='0.08'";
+  const vigBot = pal.isOled ? "stop-color='rgb(0,0,0)' stop-opacity='0.95'" : "stop-color='rgb(4,6,12)' stop-opacity='0.38'";
+  const topGlow = pal.isOled ? "0.014" : "0.045";
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='900' viewBox='0 0 1600 900' preserveAspectRatio='none'><defs><radialGradient id='g1' cx='12%' cy='10%' r='62%' gradientUnits='userSpaceOnUse' fx='192' fy='90'><stop offset='0%' ${svgStopAttrs(pal.orb1)}/><stop offset='68%' ${svgStopAttrs(pal.orb1).replace(/stop-opacity='[^']*'/, "stop-opacity='0'")}/></radialGradient><radialGradient id='g2' cx='88%' cy='85%' r='59%' gradientUnits='userSpaceOnUse' fx='1408' fy='765'><stop offset='0%' ${svgStopAttrs(pal.orb2)}/><stop offset='68%' ${svgStopAttrs(pal.orb2).replace(/stop-opacity='[^']*'/, "stop-opacity='0'")}/></radialGradient><radialGradient id='g3' cx='52%' cy='28%' r='49%' gradientUnits='userSpaceOnUse' fx='832' fy='252'><stop offset='0%' ${svgStopAttrs(pal.orb3)}/><stop offset='70%' ${svgStopAttrs(pal.orb3).replace(/stop-opacity='[^']*'/, "stop-opacity='0'")}/></radialGradient><radialGradient id='g4' cx='78%' cy='14%' r='42%' gradientUnits='userSpaceOnUse' fx='1248' fy='126'><stop offset='0%' ${svgStopAttrs(pal.accentSoft)}/><stop offset='65%' ${svgStopAttrs(pal.accentSoft).replace(/stop-opacity='[^']*'/, "stop-opacity='0'")}/></radialGradient><radialGradient id='gt' cx='50%' cy='0%' r='55%'><stop offset='0%' stop-color='rgb(255,255,255)' stop-opacity='${topGlow}'/><stop offset='100%' stop-color='rgb(255,255,255)' stop-opacity='0'/></radialGradient><linearGradient id='gv' x1='0%' y1='0%' x2='0%' y2='100%'><stop offset='0%' ${vigTop}/><stop offset='100%' ${vigBot}/></linearGradient></defs><rect width='1600' height='900' fill='${pal.bgDeep}'/><rect width='1600' height='900' fill='url(#g1)'/><rect width='1600' height='900' fill='url(#g2)'/><rect width='1600' height='900' fill='url(#g3)'/><rect width='1600' height='900' fill='url(#g4)'/><rect width='1600' height='900' fill='url(#gt)'/><rect width='1600' height='900' fill='url(#gv)'/></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+function LiquidBackdrop({ liquidGlass = false }) {
+  const [pal, setPal] = useState(_currentBackdropPal);
+
+  useEffect(() => {
+    setPal(_currentBackdropPal);
+    const onPal = (next) => setPal(next);
+    _paletteListeners.add(onPal);
+    return () => _paletteListeners.delete(onPal);
+  }, []);
+
+  const imgSrc = useMemo(() => (liquidGlass ? buildBackdropImgUrl(pal) : ""), [liquidGlass, pal]);
+
+  if (liquidGlass) {
+    return (
+      <img
+        data-glisse-backdrop=""
+        src={imgSrc}
+        alt=""
+        aria-hidden="true"
+        decoding="sync"
+        draggable={false}
+        className="fixed inset-0 z-0 w-full h-full object-fill pointer-events-none select-none"
+      />
+    );
+  }
+
   return (
     <div
-      data-glisse-backdrop={liquidGlass ? "" : undefined}
-      className="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none"
+      className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none"
       style={{
-        backgroundColor: "var(--bg-deep)",
+        backgroundColor: pal.bgDeep,
         backgroundImage: [
           "radial-gradient(65% 60% at 12% 10%, var(--orb-1) 0%, transparent 68%)",
           "radial-gradient(60% 58% at 88% 85%, var(--orb-2) 0%, transparent 68%)",
@@ -480,3 +593,5 @@ export default function LiquidBackdrop({ liquidGlass = false }) {
     />
   );
 }
+
+export default React.memo(LiquidBackdrop);

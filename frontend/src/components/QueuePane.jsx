@@ -22,7 +22,7 @@ function formatPredictedName(item, previewRule) {
   return `${stem}${suf}.${nextExt}`;
 }
 
-export default function QueuePane({
+function QueuePane({
   items,
   selectedMap,
   onToggleItem,
@@ -528,3 +528,5 @@ export default function QueuePane({
     </div>
   );
 }
+
+export default React.memo(QueuePane);

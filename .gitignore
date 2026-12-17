@@ -24,6 +24,7 @@ frontend/.vite/
 settings.json
 .installed
 imagetool_logs.txt
+webview_cache/
 
 # Temp folders
 temp_upscale/

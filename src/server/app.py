@@ -391,15 +391,21 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
             return {"files": found, "groups": []}
 
         # Stitcher subfolder scanning
-        subfolders = [f.path for f in os.scandir(folder) if f.is_dir()]
+        try:
+            subfolders = [f.path for f in os.scandir(folder) if f.is_dir()]
+        except OSError:
+            subfolders = []
         targets = subfolders if subfolders else [folder]
         groups = []
         img_exts = {"png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif"}
         for tgt in targets:
             files_in_dir = []
-            for entry in os.scandir(tgt):
-                if entry.is_file() and os.path.splitext(entry.name)[1].lower().lstrip(".") in img_exts:
-                    files_in_dir.append(entry.path)
+            try:
+                for entry in os.scandir(tgt):
+                    if entry.is_file() and os.path.splitext(entry.name)[1].lower().lstrip(".") in img_exts:
+                        files_in_dir.append(entry.path)
+            except OSError:
+                continue
             if files_in_dir:
                 files_in_dir.sort(key=natural_sort_key)
                 total_b = sum(os.path.getsize(p) for p in files_in_dir if os.path.exists(p))
@@ -604,11 +610,14 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
 
     @app.post("/api/settings")
     def api_save_settings(req: SettingsUpdateRequest):
-        save_user_settings(req.settings)
+        patch = dict(req.settings or {})
+        if patch.get("ui_liquid_glass") is False and "ui_appearance_advanced" not in patch:
+            patch["ui_appearance_advanced"] = False
+        save_user_settings(patch)
         saved = load_user_settings()
-        if "theme" in req.settings and req.settings["theme"] in THEMES:
-            set_theme(req.settings["theme"])
-        logger.log(f"Settings updated: {', '.join(req.settings.keys())}", "INFO")
+        if "theme" in patch and patch["theme"] in THEMES:
+            set_theme(patch["theme"])
+        logger.log(f"Settings updated: {', '.join(patch.keys())}", "INFO")
         active_theme = "Custom" if saved.get("theme") == "Custom" else get_current_theme_name()
         return {"settings": saved, "current_theme": active_theme}
 
@@ -890,7 +899,7 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
         return {"ok": True}
 
     def _emit_job_error(job_id: str, ws: str, message: str):
-        entry = hub.active_jobs.get(job_id)
+        entry = hub.active_jobs.pop(job_id, None)
         if entry and entry.get("cancelled"):
             return
         logger.log(f"{ws.title()} error: {message}", "ERROR")
@@ -923,12 +932,18 @@ def create_app(frontend_dist: Optional[str] = None) -> FastAPI:
 
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
-        index_file = os.path.join(dist_dir, "index.html")
-        candidate = os.path.join(dist_dir, full_path) if full_path else index_file
-        if os.path.isfile(candidate):
-            return FileResponse(candidate)
+        dist_real = os.path.realpath(dist_dir)
+        index_file = os.path.join(dist_real, "index.html")
+        candidate = os.path.realpath(os.path.join(dist_real, full_path)) if full_path else index_file
+        if (
+            full_path
+            and os.path.commonpath([dist_real, candidate]) == dist_real
+            and os.path.isfile(candidate)
+        ):
+            headers = {"Cache-Control": "no-store, no-cache, must-revalidate"} if os.path.basename(candidate) == "index.html" else None
+            return FileResponse(candidate, headers=headers)
         if os.path.isfile(index_file):
-            return FileResponse(index_file)
+            return FileResponse(index_file, headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
         return JSONResponse({"status": "API ready — run npm run build in frontend/"}, status_code=200)
 
     return app

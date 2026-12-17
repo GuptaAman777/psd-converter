@@ -15,7 +15,7 @@ import {
   Checkbox,
 } from "./GlassPrimitives";
 
-export default function StitcherWorkspace({
+function StitcherWorkspace({
   groups,
   selectedGroupIds,
   onToggleGroup,
@@ -481,3 +481,5 @@ export default function StitcherWorkspace({
     </div>
   );
 }
+
+export default React.memo(StitcherWorkspace);

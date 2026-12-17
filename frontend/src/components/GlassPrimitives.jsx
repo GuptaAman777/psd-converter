@@ -3,22 +3,53 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronsUpDown, Check } from "lucide-react";
 import {
-  Glass,
+  Glass as GlisseGlass,
   Switch,
-  Button,
+  Button as GlisseButton,
   Slider,
   Input,
   SearchField,
-  SegmentedControl,
+  SegmentedControl as GlisseSegmentedControl,
   Checkbox,
-  Dialog,
-  Modal,
+  Dialog as GlisseDialog,
+  Modal as GlisseModal,
   Progress,
   Spinner,
   ScrollArea,
   Toolbar,
   ToolbarTitle,
 } from "glisse";
+import { subscribeOptics } from "./LiquidBackdrop";
+
+function useOpticsSync() {
+  const [, setTick] = useState(0);
+  useEffect(() => subscribeOptics(() => setTick((t) => (t + 1) & 0xffff)), []);
+}
+
+const Glass = React.forwardRef(function StudioGlass(props, ref) {
+  useOpticsSync();
+  return <GlisseGlass ref={ref} {...props} />;
+});
+
+const Button = React.forwardRef(function StudioButton(props, ref) {
+  useOpticsSync();
+  return <GlisseButton ref={ref} {...props} />;
+});
+
+const SegmentedControl = React.forwardRef(function StudioSegmentedControl(props, ref) {
+  useOpticsSync();
+  return <GlisseSegmentedControl ref={ref} {...props} />;
+});
+
+const Dialog = React.forwardRef(function StudioDialog(props, ref) {
+  useOpticsSync();
+  return <GlisseDialog ref={ref} {...props} />;
+});
+
+const Modal = React.forwardRef(function StudioModal(props, ref) {
+  useOpticsSync();
+  return <GlisseModal ref={ref} {...props} />;
+});
 
 /**
  * Top-level workspace sidebar / pane structural container.
@@ -252,6 +283,9 @@ export const Select = React.forwardRef(function Select(
     }
   }, [open, coords, currentVal]);
 
+  const selectStateRef = useRef({ highlightIdx, selectableIndices, items, value, onValueChange });
+  selectStateRef.current = { highlightIdx, selectableIndices, items, value, onValueChange };
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e) => {
@@ -263,30 +297,32 @@ export const Select = React.forwardRef(function Select(
       updatePosition();
     };
     const onKeyDown = (e) => {
+      const cur = selectStateRef.current;
       if (e.key === "Escape") {
         e.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
-        if (!selectableIndices.length) return;
-        const pos = selectableIndices.indexOf(highlightIdx);
-        const next = selectableIndices[(pos + 1) % selectableIndices.length];
+        if (!cur.selectableIndices.length) return;
+        const pos = cur.selectableIndices.indexOf(cur.highlightIdx);
+        const next = cur.selectableIndices[(pos + 1) % cur.selectableIndices.length];
         setHighlightIdx(next);
-        optionRefs.current[String(items[next]?.value)]?.scrollIntoView({ block: "nearest" });
+        optionRefs.current[String(cur.items[next]?.value)]?.scrollIntoView({ block: "nearest" });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        if (!selectableIndices.length) return;
-        const pos = selectableIndices.indexOf(highlightIdx);
-        const next = selectableIndices[(pos - 1 + selectableIndices.length) % selectableIndices.length];
+        if (!cur.selectableIndices.length) return;
+        const pos = cur.selectableIndices.indexOf(cur.highlightIdx);
+        const next = cur.selectableIndices[(pos - 1 + cur.selectableIndices.length) % cur.selectableIndices.length];
         setHighlightIdx(next);
-        optionRefs.current[String(items[next]?.value)]?.scrollIntoView({ block: "nearest" });
+        optionRefs.current[String(cur.items[next]?.value)]?.scrollIntoView({ block: "nearest" });
       } else if (e.key === "Enter" || e.key === " ") {
-        if (highlightIdx >= 0 && items[highlightIdx] && !items[highlightIdx].disabled && !items[highlightIdx].isHeader) {
+        const hitItem = cur.items[cur.highlightIdx];
+        if (cur.highlightIdx >= 0 && hitItem && !hitItem.disabled && !hitItem.isHeader) {
           e.preventDefault();
-          const chosen = String(items[highlightIdx].value);
-          if (value === undefined) setInternalVal(chosen);
-          onValueChange?.(chosen);
+          const chosen = String(hitItem.value);
+          if (cur.value === undefined) setInternalVal(chosen);
+          cur.onValueChange?.(chosen);
           setOpen(false);
           triggerRef.current?.focus();
         }
@@ -302,7 +338,7 @@ export const Select = React.forwardRef(function Select(
       window.removeEventListener("scroll", onScrollOrResize, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, updatePosition, highlightIdx, selectableIndices, items, value, onValueChange]);
+  }, [open, updatePosition]);
 
   const choose = (nextVal) => {
     const str = String(nextVal);
@@ -342,24 +378,23 @@ export const Select = React.forwardRef(function Select(
       {open &&
         coords &&
         createPortal(
-          <AnimatePresence>
-            <motion.div
-              ref={menuRef}
-              initial={{ opacity: 0, scale: 0.96, y: coords.openUp ? 4 : -4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                position: "fixed",
-                left: coords.left,
-                top: coords.top,
-                bottom: coords.bottom,
-                width: coords.width,
-                zIndex: 90,
-                boxShadow: "0 20px 52px rgba(0, 0, 0, 0.58)",
-                borderRadius: 18,
-              }}
-            >
+          <motion.div
+            ref={menuRef}
+            data-glisse-refraction="off"
+            initial={{ opacity: 0, scale: 0.96, y: coords.openUp ? 4 : -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              position: "fixed",
+              left: coords.left,
+              top: coords.top,
+              bottom: coords.bottom,
+              width: coords.width,
+              zIndex: 90,
+              boxShadow: "0 20px 52px rgba(0, 0, 0, 0.58)",
+              borderRadius: 18,
+            }}
+          >
               <Glass
                 variant="regular"
                 style={{
@@ -419,8 +454,7 @@ export const Select = React.forwardRef(function Select(
                   })}
                 </div>
               </Glass>
-            </motion.div>
-          </AnimatePresence>,
+          </motion.div>,
           portalHost
         )}
     </>

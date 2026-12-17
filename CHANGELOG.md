@@ -23,7 +23,12 @@ All notable changes to **ImageTool** are documented in this file.
 
 ### Changed & Fixed
 - **Modal Vertical Scrolling & Alignment**: Fixed vertical scrolling and max-height behavior in oversized modals (`Additional AI Model Packs`, `Queue Routing`, etc.) so headers and cards never clip off-screen on shorter viewports.
-- **Clean WebView2 Shutdown (`pywebview`)**: Configured persistent WebView2 `storage_path` (`webview_cache` inside the app data directory) with `private_mode=False`, eliminating `[pywebview] Failed to delete user data folder: 'NoneType' object has no attribute 'BrowserProcessId'` warnings and `%TEMP%` folder leaks on exit.
+- **Clean WebView2 Shutdown & Launch Fix (`pywebview`)**: Fixed `get_data_path("webview_cache")` startup `TypeError` and configured persistent WebView2 `storage_path` (`webview_cache` inside the app data directory) with `private_mode=False`, eliminating `[pywebview] Failed to delete user data folder` warnings and `%TEMP%` folder leaks on exit.
+- **UI Responsiveness, Tab Switching & Liquid Glass Polish**:
+  - Replaced `<AnimatePresence mode="wait">` unmounting with persistent off-flow workspace layers (`useTransition`, `React.memo`, `WorkspaceErrorBoundary`, and `data-glisse-refraction="off"` on inactive tabs) to eliminate tab-switching freezes and frame drops.
+  - Fixed Liquid Glass OFF mode (`scale(Infinity)` Glisse lens geometry bug, tab text masking, translucent active pill highlight, responsive wrapped `Color Themes` pills so `Custom Colour` never clips, and automatically locking/disabling **Advanced** when Liquid Glass is OFF).
+  - Optimized **Custom Colour** picker dragging (`document.body` diffed CSS vars + `85ms` throttled theme preview + direct ref swatches) and switched **Liquid Glass** backdrop refraction to WebGL 2 GPU shaders with a unified orb/vignette backdrop and live slider refitting across all **Optics** controls.
+  - Hardened backend folder scanning (`OSError` guards), SPA path traversal + `no-store` `index.html` headers, WebSocket error job cleanup, and Upscaler inline scale clamping.
 - **Compare Viewer & Showcase Navigation**: Added scroll-wheel zoom, two-finger pinch zoom, and click-drag panning on the comparison viewer, unified showcase navigation, and updated in-app User Manual (`v7.6`).
 - **Tests**: Expanded automated verification suite in `tests/test_app_suite.py` to 34 tests (including hardware CPU thread clamping, `compare_versions("7.6", "7.5")`, and engine capability checks).
 

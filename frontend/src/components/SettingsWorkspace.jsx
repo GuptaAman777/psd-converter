@@ -7,6 +7,7 @@ import {
   LIQUID_THEMES,
   APPEARANCE_DEFAULTS,
   applyThemeCssVars,
+  scheduleThemeCssVars,
   buildCustomThemePalette,
   normalizeHexColor,
 } from "./LiquidBackdrop";
@@ -226,7 +227,7 @@ const MANUAL_SECTIONS = [
   },
 ];
 
-export default function SettingsWorkspace({
+function SettingsWorkspace({
   bootstrap,
   activeTheme,
   onChangeTheme,
@@ -244,31 +245,21 @@ export default function SettingsWorkspace({
   const [logSearch, setLogSearch] = useState("");
   const [updateInfo, setUpdateInfo] = useState(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const themeScrollRef = useRef(null);
   const guideScrollRef = useRef(null);
 
   useEffect(() => {
-    const cleanups = [themeScrollRef.current, guideScrollRef.current]
-      .filter(Boolean)
-      .map((el) => {
-        const onWheel = (e) => {
-          if (el.scrollWidth <= el.clientWidth) return;
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-            e.preventDefault();
-            el.scrollBy({ left: e.deltaY, behavior: "smooth" });
-          }
-        };
-        el.addEventListener("wheel", onWheel, { passive: false });
-        return () => el.removeEventListener("wheel", onWheel);
-      });
-    return () => cleanups.forEach((fn) => fn());
+    const el = guideScrollRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        el.scrollBy({ left: e.deltaY, behavior: "smooth" });
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, [subTab]);
-
-  useEffect(() => {
-    themeScrollRef.current
-      ?.querySelector(".lg-tab[data-selected]")
-      ?.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
-  }, [activeTheme, subTab]);
 
   useEffect(() => {
     guideScrollRef.current
@@ -286,7 +277,9 @@ export default function SettingsWorkspace({
   const [confirmInstall, setConfirmInstall] = useState(saved.confirm_model_install !== false);
   const [confirmDelete, setConfirmDelete] = useState(saved.confirm_model_delete !== false);
   const [uiLiquidGlass, setUiLiquidGlass] = useState(saved.ui_liquid_glass === true);
-  const [uiAppearanceAdvanced, setUiAppearanceAdvanced] = useState(saved.ui_appearance_advanced === true);
+  const [uiAppearanceAdvanced, setUiAppearanceAdvanced] = useState(
+    saved.ui_liquid_glass === true && saved.ui_appearance_advanced === true
+  );
   const [uiCustomColor, setUiCustomColor] = useState(
     normalizeHexColor(saved.ui_custom_color || APPEARANCE_DEFAULTS.ui_custom_color)
   );
@@ -312,12 +305,31 @@ export default function SettingsWorkspace({
     saved.ui_corner_shape === "squircle" ? "squircle" : APPEARANCE_DEFAULTS.ui_corner_shape
   );
   const appearanceTimerRef = useRef(null);
+  const pendingAppearanceRef = useRef({});
+  const colorInputRef = useRef(null);
+  const hexBadgeRef = useRef(null);
+  const customBtnOrbRef = useRef(null);
+  const swatchDotRefs = useRef([]);
+  const liveColorRef = useRef(uiCustomColor);
+  liveColorRef.current = uiCustomColor;
 
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (colorInputRef.current && colorInputRef.current.value.toLowerCase() !== uiCustomColor.toLowerCase()) {
+      colorInputRef.current.value = uiCustomColor;
+    }
+    if (hexBadgeRef.current) {
+      hexBadgeRef.current.textContent = uiCustomColor;
+    }
+  }, [uiCustomColor]);
 
   useEffect(() => {
     if (!bootstrap?.settings) return;
@@ -331,7 +343,9 @@ export default function SettingsWorkspace({
     if (typeof s.confirm_model_install === "boolean") setConfirmInstall(s.confirm_model_install);
     if (typeof s.confirm_model_delete === "boolean") setConfirmDelete(s.confirm_model_delete);
     if (typeof s.ui_liquid_glass === "boolean") setUiLiquidGlass(s.ui_liquid_glass);
-    if (typeof s.ui_appearance_advanced === "boolean") setUiAppearanceAdvanced(s.ui_appearance_advanced);
+    if (typeof s.ui_appearance_advanced === "boolean") {
+      setUiAppearanceAdvanced(s.ui_liquid_glass === true && s.ui_appearance_advanced);
+    }
     if (typeof s.ui_custom_color === "string") setUiCustomColor(normalizeHexColor(s.ui_custom_color));
     if (typeof s.progress_liquid_glass === "boolean") setProgressLiquidGlass(s.progress_liquid_glass);
     if (typeof s.ui_glass_blur === "number") setUiGlassBlur(s.ui_glass_blur);
@@ -363,6 +377,7 @@ export default function SettingsWorkspace({
       ...patch,
     };
     if ("ui_liquid_glass" in patch) setUiLiquidGlass(patch.ui_liquid_glass);
+    if ("ui_appearance_advanced" in patch) setUiAppearanceAdvanced(patch.ui_appearance_advanced);
     if ("ui_custom_color" in patch) setUiCustomColor(normalizeHexColor(patch.ui_custom_color));
     if ("ui_glass_blur" in patch) setUiGlassBlur(patch.ui_glass_blur);
     if ("ui_menu_blur" in patch) setUiMenuBlur(patch.ui_menu_blur);
@@ -375,38 +390,81 @@ export default function SettingsWorkspace({
     applyThemeCssVars(effectiveTheme, { ...(bootstrap?.settings || {}), ...nextAppearance });
 
     if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current);
+    pendingAppearanceRef.current = { ...pendingAppearanceRef.current, ...patch };
     if (immediate) {
-      onSaveSettings(patch);
+      const mergedPatch = pendingAppearanceRef.current;
+      pendingAppearanceRef.current = {};
+      onSaveSettings(mergedPatch);
     } else {
       appearanceTimerRef.current = setTimeout(() => {
-        onSaveSettings(patch);
+        appearanceTimerRef.current = null;
+        const mergedPatch = pendingAppearanceRef.current;
+        pendingAppearanceRef.current = {};
+        if (Object.keys(mergedPatch).length > 0) {
+          onSaveSettings(mergedPatch);
+        }
       }, 250);
     }
   };
 
   const handleCustomColorChange = (rawHex) => {
-    const cleanHex = normalizeHexColor(rawHex, uiCustomColor);
-    setUiCustomColor(cleanHex);
-    if (activeTheme !== "Custom") {
-      onChangeTheme("Custom");
+    const cleanHex = normalizeHexColor(rawHex, liveColorRef.current);
+    liveColorRef.current = cleanHex;
+
+    // Update lightweight swatch/readout DOM nodes directly so dragging at 60fps
+    // causes zero React re-renders across SettingsWorkspace / App.
+    if (hexBadgeRef.current) hexBadgeRef.current.textContent = cleanHex;
+    const pal = buildCustomThemePalette(cleanHex);
+    const dotColors = [pal.bgDeep, pal.surfaceShade, pal.accent, pal.accentHover];
+    swatchDotRefs.current.forEach((el, idx) => {
+      if (el && dotColors[idx]) el.style.backgroundColor = dotColors[idx];
+    });
+    if (customBtnOrbRef.current) {
+      customBtnOrbRef.current.style.background = `linear-gradient(135deg, ${pal.heroStart}, ${pal.heroEnd})`;
+      customBtnOrbRef.current.style.boxShadow = `0 0 10px ${pal.accentSoft}`;
     }
-    updateAppearance({ theme: "Custom", ui_custom_color: cleanHex }, false);
+
+    const liveSettings = {
+      ...(bootstrap?.settings || {}),
+      ui_liquid_glass: uiLiquidGlass,
+      ui_custom_color: cleanHex,
+      ui_glass_blur: uiGlassBlur,
+      ui_menu_blur: uiMenuBlur,
+      ui_glass_bend: uiGlassBend,
+      ui_glass_dispersion: uiGlassDispersion,
+      ui_rim_shine: uiRimShine,
+      ui_corner_shape: uiCornerShape,
+      theme: "Custom",
+    };
+    scheduleThemeCssVars("Custom", liveSettings);
+
+    if (appearanceTimerRef.current) clearTimeout(appearanceTimerRef.current);
+    pendingAppearanceRef.current = { ...pendingAppearanceRef.current, theme: "Custom", ui_custom_color: cleanHex };
+    appearanceTimerRef.current = setTimeout(() => {
+      appearanceTimerRef.current = null;
+      const mergedPatch = pendingAppearanceRef.current;
+      pendingAppearanceRef.current = {};
+      setUiCustomColor(cleanHex);
+      if (activeTheme !== "Custom") {
+        onChangeTheme("Custom");
+      }
+      onSaveSettings(mergedPatch);
+    }, 300);
   };
 
   const resetAppearance = () => {
-    const { ui_appearance_advanced: _adv, ...opticsDefaults } = APPEARANCE_DEFAULTS;
-    updateAppearance(opticsDefaults, true);
+    updateAppearance(APPEARANCE_DEFAULTS, true);
   };
 
   const checkUpdates = async () => {
     setCheckingUpdates(true);
     try {
       const res = await apiGet("/api/updates/check");
-      setUpdateInfo(res);
+      if (mountedRef.current) setUpdateInfo(res);
     } catch (e) {
-      setUpdateInfo({ error: e.message });
+      if (mountedRef.current) setUpdateInfo({ error: e.message });
     } finally {
-      setCheckingUpdates(false);
+      if (mountedRef.current) setCheckingUpdates(false);
     }
   };
 
@@ -483,7 +541,7 @@ export default function SettingsWorkspace({
             { value: "about", label: "Manual & About" },
           ]}
           style={{
-            "--lg-tab-width": "clamp(108px, 11.5vw, 134px)",
+            "--lg-tab-width": "clamp(84px, 10.5vw, 134px)",
             "--lg-thumb-inset": "2px",
             "--lg-lens-grow-x": "14px",
             "--lg-lens-grow-y": "10px",
@@ -512,19 +570,33 @@ export default function SettingsWorkspace({
               <div className="space-y-2.5">
                 <GlassSwitch
                   checked={uiLiquidGlass}
-                  onChange={(val) => updateAppearance({ ui_liquid_glass: val }, true)}
+                  onChange={(val) => {
+                    if (!val) {
+                      updateAppearance(
+                        { ui_liquid_glass: false, ui_appearance_advanced: false },
+                        true
+                      );
+                    } else {
+                      updateAppearance({ ui_liquid_glass: true }, true);
+                    }
+                  }}
                   label="Enable Liquid Glass Across Whole UI"
                   sublabel="Applies frosted translucency, light bending & specular rims across panels, menus, dock & controls (off by default)"
                 />
                 <div className="pt-2.5 border-t border-white/10">
                   <GlassSwitch
-                    checked={uiAppearanceAdvanced}
+                    checked={uiLiquidGlass && uiAppearanceAdvanced}
+                    disabled={!uiLiquidGlass}
                     onChange={(val) => {
-                      setUiAppearanceAdvanced(val);
-                      savePref({ ui_appearance_advanced: val });
+                      if (!uiLiquidGlass) return;
+                      updateAppearance({ ui_appearance_advanced: val }, true);
                     }}
                     label="Advanced"
-                    sublabel="Show fine-tuned glass blur, light bend, dispersion, rim shine, corner style & progress HUD controls"
+                    sublabel={
+                      uiLiquidGlass
+                        ? "Show fine-tuned glass blur, light bend, dispersion, rim shine, corner style & progress HUD controls"
+                        : "Enable Liquid Glass UI above to unlock advanced glass optics & effects"
+                    }
                   />
                 </div>
               </div>
@@ -535,55 +607,62 @@ export default function SettingsWorkspace({
               badge={activeTheme === "Custom" ? `Custom (${customPalette.accent.toUpperCase()})` : activeTheme}
             >
               <div
-                ref={themeScrollRef}
-                className="no-scrollbar overflow-x-auto py-3 px-2 -mx-1"
+                role="radiogroup"
+                aria-label="Color themes"
+                className="flex flex-wrap gap-2 py-1"
               >
-                <div className="inline-flex min-w-full justify-start sm:justify-center px-2">
-                  <SegmentedControl
-                    aria-label="Color themes"
-                    size="lg"
-                    value={activeTheme}
-                    onValueChange={onChangeTheme}
-                    items={[
-                      ...Object.entries(LIQUID_THEMES).map(([name, pal]) => ({
-                        value: name,
-                        label: (
-                          <span className="inline-flex items-center justify-center gap-2 px-1">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/35"
-                              style={{
-                                background: `linear-gradient(135deg, ${pal.heroStart || pal.accentHover}, ${pal.heroEnd || pal.accent})`,
-                                boxShadow: `0 0 10px ${pal.accentSoft}`,
-                              }}
-                            />
-                            <span className="truncate">{name}</span>
-                          </span>
-                        ),
-                      })),
-                      {
-                        value: "Custom",
-                        label: (
-                          <span className="inline-flex items-center justify-center gap-2 px-1">
-                            <span
-                              className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/35"
-                              style={{
-                                background: `linear-gradient(135deg, ${customPalette.heroStart}, ${customPalette.heroEnd})`,
-                                boxShadow: `0 0 10px ${customPalette.accentSoft}`,
-                              }}
-                            />
-                            <span className="truncate">Custom Colour</span>
-                          </span>
-                        ),
-                      },
-                    ]}
-                    style={{
-                      "--lg-tab-width": "clamp(154px, 14.5vw, 178px)",
-                      "--lg-thumb-inset": "2px",
-                      "--lg-lens-grow-x": "20px",
-                      "--lg-lens-grow-y": "14px",
-                    }}
-                  />
-                </div>
+                {[
+                  ...Object.entries(LIQUID_THEMES).map(([name, pal]) => ({
+                    value: name,
+                    label: name,
+                    start: pal.heroStart || pal.accentHover,
+                    end: pal.heroEnd || pal.accent,
+                    glow: pal.accentSoft,
+                    accent: pal.accent,
+                  })),
+                  {
+                    value: "Custom",
+                    label: "Custom Colour",
+                    start: customPalette.heroStart,
+                    end: customPalette.heroEnd,
+                    glow: customPalette.accentSoft,
+                    accent: customPalette.accent,
+                  },
+                ].map((opt) => {
+                  const selected = activeTheme === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      data-theme-choice={opt.value}
+                      onClick={() => onChangeTheme(opt.value)}
+                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl text-[12px] font-medium transition-colors cursor-pointer border ${
+                        selected
+                          ? "bg-white/[0.14] text-white border-white/35 shadow-sm"
+                          : "bg-white/[0.04] text-white/75 border-white/10 hover:bg-white/[0.09] hover:text-white hover:border-white/20"
+                      }`}
+                      style={
+                        selected
+                          ? {
+                              boxShadow: `0 0 0 1px ${opt.accent}55, 0 4px 14px ${opt.glow}`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <span
+                        ref={opt.value === "Custom" ? customBtnOrbRef : undefined}
+                        className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/35"
+                        style={{
+                          background: `linear-gradient(135deg, ${opt.start}, ${opt.end})`,
+                          boxShadow: `0 0 10px ${opt.glow}`,
+                        }}
+                      />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="pt-2.5 mt-1 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -607,6 +686,7 @@ export default function SettingsWorkspace({
                     ].map((swatch, idx) => (
                       <span
                         key={idx}
+                        ref={(el) => { swatchDotRefs.current[idx] = el; }}
                         title={swatch.title}
                         className="w-3 h-3 rounded-full border border-white/25"
                         style={{ backgroundColor: swatch.c }}
@@ -614,29 +694,33 @@ export default function SettingsWorkspace({
                     ))}
                   </div>
 
-                  <span className="text-[11px] font-mono uppercase text-white/75 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/10 tabular-nums">
+                  <span
+                    ref={hexBadgeRef}
+                    className="text-[11px] font-mono uppercase text-white/75 px-2 py-1 rounded-lg bg-white/[0.05] border border-white/10 tabular-nums"
+                  >
                     {uiCustomColor}
                   </span>
 
                   <input
+                    ref={colorInputRef}
                     type="color"
                     aria-label="Pick custom colour"
                     data-testid="custom-color-picker"
                     className="swatch-picker w-8 h-8 shrink-0"
-                    value={uiCustomColor}
+                    defaultValue={uiCustomColor}
                     onChange={(e) => handleCustomColorChange(e.target.value)}
                   />
                 </div>
               </div>
             </GlassCard>
 
-            {uiAppearanceAdvanced && (
+            {uiLiquidGlass && uiAppearanceAdvanced && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               <GlassCard
                 title="Liquid Glass Optics"
-                badge={uiLiquidGlass ? "Live" : "Disabled"}
-                className={!uiLiquidGlass ? "opacity-55" : ""}
+                badge="Live"
               >
+                <div className="space-y-2.5">
                 <SettingRow label="Panel Blur">
                   <div className="flex items-center gap-2.5">
                     <GlassSlider
@@ -717,6 +801,7 @@ export default function SettingsWorkspace({
                     </span>
                   </div>
                 </SettingRow>
+                </div>
               </GlassCard>
 
               <GlassCard title="Surface Style & Effects">
@@ -1232,3 +1317,5 @@ export default function SettingsWorkspace({
     </GlassPanel>
   );
 }
+
+export default React.memo(SettingsWorkspace);

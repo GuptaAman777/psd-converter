@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { Cpu, CheckCircle2, XCircle } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { Cpu, CheckCircle2, XCircle, AlertTriangle, RotateCcw } from "lucide-react";
 
 import {
   apiDelete,
@@ -30,9 +29,56 @@ function emptyWorkspaceQueue() {
   return { items: [], selectedMap: {}, outputDir: "", autoOpen: false };
 }
 
+class WorkspaceErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="h-full flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-rose-400/30 bg-rose-500/10 p-5 text-center space-y-3">
+            <AlertTriangle className="w-7 h-7 text-rose-400 mx-auto" />
+            <div className="text-[14px] font-bold text-white">Workspace Recovery</div>
+            <div className="text-[12px] text-white/70 break-words">
+              {this.state.error?.message || "An unexpected UI error occurred."}
+            </div>
+            <Button
+              variant="filled"
+              icon={<RotateCcw />}
+              onClick={() => {
+                this.setState({ error: null });
+                this.props.onRecover?.();
+              }}
+            >
+              Reset View
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const [bootstrap, setBootstrap] = useState(null);
   const [activeTab, setActiveTab] = useState("converter");
+  const [dockTab, setDockTab] = useState("converter");
+  const [, startTabTransition] = useTransition();
+
+  const switchTab = useCallback((nextTab) => {
+    setDockTab(nextTab);
+    startTabTransition(() => {
+      setActiveTab(nextTab);
+    });
+  }, []);
   const [activeTheme, setActiveTheme] = useState("Blue (Default)");
   const [logs, setLogs] = useState([]);
 
@@ -219,12 +265,13 @@ export default function App() {
       } else if (msg.type === "cancelled") {
         setActiveJob(null);
       } else if (msg.type === "error") {
+        setActiveJob(null);
         setErrorAlert(msg.message || "Unknown processing error");
       } else if (msg.type === "dnd_drop" && Array.isArray(msg.paths)) {
         setDndResetTick((t) => t + 1);
         const tab = activeTabRef.current;
         const targetTab = ["converter", "upscaler", "denoiser", "janai", "stitcher"].includes(tab) ? tab : "converter";
-        if (targetTab !== tab) setActiveTab(targetTab);
+        if (targetTab !== tab) switchTab(targetTab);
         handleDropPathsToWorkspace(targetTab, msg.paths);
       } else if (msg.type === "model_download" && msg.model_id) {
         setModelDownloads((prev) => ({
@@ -240,7 +287,7 @@ export default function App() {
         }
       }
     });
-  }, [handleDropPathsToWorkspace]);
+  }, [handleDropPathsToWorkspace, switchTab]);
 
   // Prevent WebView2 / browser navigation on global dragover/drop without blocking bubbling to document
   useEffect(() => {
@@ -283,7 +330,7 @@ export default function App() {
     const onKey = (e) => {
       if (e.ctrlKey && mapKeys[e.key]) {
         e.preventDefault();
-        setActiveTab(mapKeys[e.key]);
+        switchTab(mapKeys[e.key]);
       } else if (e.ctrlKey && (e.key === "b" || e.key === "B")) {
         e.preventDefault();
         setCompareOpen(true);
@@ -291,7 +338,16 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [switchTab]);
+
+  const bootstrapRef = useRef(bootstrap);
+  bootstrapRef.current = bootstrap;
+  const queuesRef = useRef(queues);
+  queuesRef.current = queues;
+  const activeThemeRef = useRef(activeTheme);
+  activeThemeRef.current = activeTheme;
+  const stitchOutputDirRef = useRef(stitchOutputDir);
+  stitchOutputDirRef.current = stitchOutputDir;
 
   const installModelPack = useCallback(async (modelId) => {
     setModelDownloads((prev) => {
@@ -312,25 +368,25 @@ export default function App() {
     }
   }, []);
 
-  const handleBrowseFiles = async (ws) => {
-    const exts = bootstrap?.formats?.[ws === "converter" ? "input" : ws === "denoiser" ? "denoise" : "upscale"];
+  const handleBrowseFiles = useCallback(async (ws) => {
+    const exts = bootstrapRef.current?.formats?.[ws === "converter" ? "input" : ws === "denoiser" ? "denoise" : "upscale"];
     const chosen = await nativeBrowseFiles(exts);
     if (chosen && chosen.length > 0) {
       const res = await apiPost("/api/probe", { paths: chosen, allowed_exts: exts });
       mergeProbedFiles(ws, res.files || []);
     }
-  };
+  }, [mergeProbedFiles]);
 
-  const handleBrowseFolder = async (ws) => {
+  const handleBrowseFolder = useCallback(async (ws) => {
     const folder = await nativeBrowseFolder();
     if (folder) {
-      const exts = bootstrap?.formats?.[ws === "converter" ? "input" : ws === "denoiser" ? "denoise" : "upscale"];
+      const exts = bootstrapRef.current?.formats?.[ws === "converter" ? "input" : ws === "denoiser" ? "denoise" : "upscale"];
       const res = await apiPost("/api/scan-folders", { folder, allowed_exts: exts, stitcher_mode: false });
       mergeProbedFiles(ws, res.files || []);
     }
-  };
+  }, [mergeProbedFiles]);
 
-  const handleBrowseOutput = async (ws) => {
+  const handleBrowseOutput = useCallback(async (ws) => {
     const folder = await nativeBrowseFolder();
     if (!folder) return;
     if (ws === "stitcher") {
@@ -341,16 +397,16 @@ export default function App() {
         [ws]: { ...prev[ws], outputDir: folder },
       }));
     }
-  };
+  }, []);
 
-  const startWorkspaceJob = async (ws, payload) => {
+  const startWorkspaceJob = useCallback(async (ws, payload) => {
     setCompletion(null);
     setErrorAlert("");
-    const q = queues[ws];
+    const q = queuesRef.current[ws];
     const selectedFiles = q ? q.items.filter((it) => q.selectedMap[it.path] !== false).map((it) => it.path) : [];
     const body =
       ws === "stitcher"
-        ? { ...payload, output_dir: stitchOutputDir }
+        ? { ...payload, output_dir: stitchOutputDirRef.current }
         : { ...payload, files: selectedFiles, output_dir: q.outputDir };
 
     try {
@@ -359,40 +415,49 @@ export default function App() {
     } catch (err) {
       setErrorAlert(err.message);
     }
-  };
+  }, []);
 
-  const handleCancelJob = async (jobId) => {
+  const handleCancelJob = useCallback(async (jobId) => {
     try {
       await apiPost("/api/jobs/cancel", { job_id: jobId });
     } catch {
       // ignore
     }
     setActiveJob(null);
-  };
+  }, []);
 
-  const handleChangeTheme = async (themeName) => {
+  const settingsSeqRef = useRef(0);
+
+  const handleChangeTheme = useCallback(async (themeName) => {
+    const seq = ++settingsSeqRef.current;
     setActiveTheme(themeName);
-    const mergedSettings = { ...(bootstrap?.settings || {}), theme: themeName };
+    const mergedSettings = { ...(bootstrapRef.current?.settings || {}), theme: themeName };
     applyThemeCssVars(themeName, mergedSettings);
     setBootstrap((prev) => (prev ? { ...prev, current_theme: themeName, settings: mergedSettings } : prev));
     try {
-      await apiPost("/api/settings", { settings: { theme: themeName } });
+      const res = await apiPost("/api/settings", { settings: { theme: themeName } });
+      if (seq === settingsSeqRef.current && res?.settings) {
+        setBootstrap((prev) => (prev ? { ...prev, settings: res.settings } : prev));
+      }
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  const handleSaveSettings = async (patch) => {
-    const mergedSettings = { ...(bootstrap?.settings || {}), ...patch };
-    applyThemeCssVars(activeTheme, mergedSettings);
+  const handleSaveSettings = useCallback(async (patch) => {
+    const seq = ++settingsSeqRef.current;
+    const mergedSettings = { ...(bootstrapRef.current?.settings || {}), ...patch };
+    applyThemeCssVars(activeThemeRef.current, mergedSettings);
     setBootstrap((prev) => (prev ? { ...prev, settings: mergedSettings } : prev));
     try {
       const res = await apiPost("/api/settings", { settings: patch });
-      setBootstrap((prev) => (prev ? { ...prev, settings: res.settings } : prev));
+      if (seq === settingsSeqRef.current && res?.settings) {
+        setBootstrap((prev) => (prev ? { ...prev, settings: res.settings } : prev));
+      }
     } catch (err) {
       setErrorAlert(err.message);
     }
-  };
+  }, []);
 
   const computeDevice =
     bootstrap?.settings?.compute_device === "cpu" || !bootstrap?.vulkan_support
@@ -448,10 +513,143 @@ export default function App() {
     }
   };
 
-  const currentQ = queues[activeTab];
-  const currentSelectedCount = currentQ
-    ? currentQ.items.filter((it) => currentQ.selectedMap[it.path] !== false).length
-    : 0;
+  const isQueueTab = ["converter", "upscaler", "denoiser", "janai"].includes(activeTab);
+  const queueTabKey = isQueueTab ? activeTab : "converter";
+  const currentQ = queues[queueTabKey];
+
+  const selectedCounts = useMemo(
+    () => ({
+      converter: queues.converter.items.filter((it) => queues.converter.selectedMap[it.path] !== false).length,
+      upscaler: queues.upscaler.items.filter((it) => queues.upscaler.selectedMap[it.path] !== false).length,
+      denoiser: queues.denoiser.items.filter((it) => queues.denoiser.selectedMap[it.path] !== false).length,
+      janai: queues.janai.items.filter((it) => queues.janai.selectedMap[it.path] !== false).length,
+    }),
+    [queues]
+  );
+
+  const hasComparePairs = useMemo(
+    () => compareBatches.some((b) => b.pairs.length > 0),
+    [compareBatches]
+  );
+
+  const compareBatchesRef = useRef(compareBatches);
+  compareBatchesRef.current = compareBatches;
+  const activeCompareBatchIdRef = useRef(activeCompareBatchId);
+  activeCompareBatchIdRef.current = activeCompareBatchId;
+
+  const openCompareModal = useCallback(() => {
+    const batches = compareBatchesRef.current;
+    if (batches.length > 0 && !batches.some((b) => b.id === activeCompareBatchIdRef.current)) {
+      setActiveCompareBatchId(batches[0].id);
+    }
+    setCompareOpen(true);
+  }, []);
+
+  const openGpuModal = useCallback(() => setGpuModalOpen(true), []);
+  const openRepoGithub = useCallback(
+    () => openExternalUrl("https://github.com/GuptaAman777/psd-converter"),
+    []
+  );
+  const recoverToConverter = useCallback(() => switchTab("converter"), [switchTab]);
+
+  const startConverterJob = useCallback((payload) => startWorkspaceJob("converter", payload), [startWorkspaceJob]);
+  const startUpscalerJob = useCallback((payload) => startWorkspaceJob("upscaler", payload), [startWorkspaceJob]);
+  const startDenoiserJob = useCallback((payload) => startWorkspaceJob("denoiser", payload), [startWorkspaceJob]);
+  const startJanaiJob = useCallback((payload) => startWorkspaceJob("janai", payload), [startWorkspaceJob]);
+  const startStitcherJob = useCallback((payload) => startWorkspaceJob("stitcher", payload), [startWorkspaceJob]);
+
+  const openUpscalerModels = useCallback(() => {
+    setModelModalEngine("realesr");
+    setModelModalOpen(true);
+  }, []);
+  const openJanaiModels = useCallback(() => {
+    setModelModalEngine("janai_ncnn");
+    setModelModalOpen(true);
+  }, []);
+  const openAllModels = useCallback(() => {
+    setModelModalEngine("all");
+    setModelModalOpen(true);
+  }, []);
+
+  const queueTabKeyRef = useRef(queueTabKey);
+  queueTabKeyRef.current = queueTabKey;
+
+  const qAddFiles = useCallback(() => handleBrowseFiles(queueTabKeyRef.current), [handleBrowseFiles]);
+  const qAddFolder = useCallback(() => handleBrowseFolder(queueTabKeyRef.current), [handleBrowseFolder]);
+  const qDropPaths = useCallback((paths) => handleDropPathsToWorkspace(queueTabKeyRef.current, paths), [handleDropPathsToWorkspace]);
+  const qToggleItem = useCallback((path, val) => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => ({
+      ...prev,
+      [k]: { ...prev[k], selectedMap: { ...prev[k].selectedMap, [path]: val } },
+    }));
+  }, []);
+  const qToggleAll = useCallback((val, visiblePaths) => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => {
+      const nextMap = { ...prev[k].selectedMap };
+      for (const vp of visiblePaths) nextMap[vp] = val;
+      return { ...prev, [k]: { ...prev[k], selectedMap: nextMap } };
+    });
+  }, []);
+  const qRemoveItem = useCallback((path) => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => ({
+      ...prev,
+      [k]: { ...prev[k], items: prev[k].items.filter((it) => it.path !== path) },
+    }));
+  }, []);
+  const qRemoveUnchecked = useCallback(() => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => ({
+      ...prev,
+      [k]: { ...prev[k], items: prev[k].items.filter((it) => prev[k].selectedMap[it.path] !== false) },
+    }));
+  }, []);
+  const qClear = useCallback(() => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => ({
+      ...prev,
+      [k]: { ...prev[k], items: [], selectedMap: {} },
+    }));
+  }, []);
+  const qBrowseOutputDir = useCallback(() => handleBrowseOutput(queueTabKeyRef.current), [handleBrowseOutput]);
+  const qOpenOutputDir = useCallback(() => openFolderInOS(queuesRef.current[queueTabKeyRef.current]?.outputDir), []);
+  const qSetAutoOpen = useCallback((v) => {
+    const k = queueTabKeyRef.current;
+    setQueues((prev) => ({ ...prev, [k]: { ...prev[k], autoOpen: v } }));
+  }, []);
+
+  const stToggleGroup = useCallback((id, val) => setStitchSelectedIds((p) => ({ ...p, [id]: val })), []);
+  const stAddFilesGroup = useCallback(async () => {
+    const chosen = await nativeBrowseFiles(bootstrapRef.current?.formats?.upscale);
+    if (chosen && chosen.length > 0) {
+      setStitchGroups((prev) => [
+        ...prev,
+        {
+          id: `virtual:Custom Set ${prev.length + 1}`,
+          name: `Custom Set ${prev.length + 1}`,
+          is_virtual: true,
+          files: chosen,
+          count: chosen.length,
+        },
+      ]);
+    }
+  }, []);
+  const stAddFolderTree = useCallback(async () => {
+    const folder = await nativeBrowseFolder();
+    if (folder) handleDropPathsToWorkspace("stitcher", [folder]);
+  }, [handleDropPathsToWorkspace, switchTab]);
+  const stDropPaths = useCallback((paths) => handleDropPathsToWorkspace("stitcher", paths), [handleDropPathsToWorkspace]);
+  const stRemoveGroup = useCallback((id) => setStitchGroups((prev) => prev.filter((g) => g.id !== id)), []);
+  const stClearGroups = useCallback(() => {
+    setStitchGroups([]);
+    setStitchSelectedIds({});
+  }, []);
+  const stBrowseOutputDir = useCallback(() => handleBrowseOutput("stitcher"), [handleBrowseOutput]);
+  const stOpenOutputDir = useCallback(() => openFolderInOS(stitchOutputDirRef.current), []);
+  const stClearLogs = useCallback(() => setLogs([]), []);
+  const isJobBusy = Boolean(activeJob);
 
   const janaiSelectedFiles = useMemo(() => {
     const q = queues.janai;
@@ -481,101 +679,129 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden relative">
+    <div className="h-screen w-screen flex flex-col overflow-hidden relative isolate">
       <LiquidBackdrop liquidGlass={bootstrap?.settings?.ui_liquid_glass === true} />
 
       <FloatingDock
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        activeTab={dockTab}
+        onSelectTab={switchTab}
         version={bootstrap?.version || "7.6"}
         gpuLabel={hardwareDockLabel}
         computeDevice={computeDevice}
         cpuThreads={localCpuThreads}
         cpuCores={maxCpuCores}
         vulkanOk={Boolean(bootstrap?.vulkan_support)}
-        hasComparePairs={compareBatches.some((b) => b.pairs.length > 0)}
-        onOpenCompare={() => {
-          if (compareBatches.length > 0 && !compareBatches.some((b) => b.id === activeCompareBatchId)) {
-            setActiveCompareBatchId(compareBatches[0].id);
-          }
-          setCompareOpen(true);
-        }}
-        onOpenGpuInfo={() => setGpuModalOpen(true)}
-        onOpenGithub={() => openExternalUrl("https://github.com/GuptaAman777/psd-converter")}
+        hasComparePairs={hasComparePairs}
+        onOpenCompare={openCompareModal}
+        onOpenGpuInfo={openGpuModal}
+        onOpenGithub={openRepoGithub}
       />
 
-      {/* Main Fluid Workspace Stage */}
-      <main className="flex-1 min-h-0 p-2 sm:p-3 lg:p-3.5 pt-1.5 sm:pt-2 overflow-y-auto lg:overflow-hidden">
-        <div className="max-w-[2200px] mx-auto h-auto lg:h-full">
-        <AnimatePresence mode="wait">
-          {["converter", "upscaler", "denoiser", "janai"].includes(activeTab) && (
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 8, scale: 0.992 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.992 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="flex flex-col lg:flex-row gap-2.5 sm:gap-3.5 lg:h-full lg:min-h-0"
+      {/* Main Fluid Workspace Stage (persistent off-flow visibility layers — zero display:none thrashing) */}
+      <main className="relative z-10 flex-1 min-h-0 p-2 sm:p-3 lg:p-3.5 pt-1.5 sm:pt-2 overflow-y-auto lg:overflow-hidden">
+        <div className="max-w-[2200px] mx-auto h-auto lg:h-full relative">
+          <WorkspaceErrorBoundary onRecover={recoverToConverter}>
+            <div
+              aria-hidden={!isQueueTab}
+              inert={!isQueueTab}
+              data-glisse-refraction={isQueueTab ? undefined : "off"}
+              className={
+                isQueueTab
+                  ? "relative z-10 flex flex-col lg:flex-row gap-2.5 sm:gap-3.5 lg:h-full lg:min-h-0"
+                  : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+              }
             >
-              {activeTab === "converter" && (
-                <ConverterWorkspace
-                  bootstrap={bootstrap}
-                  selectedCount={currentSelectedCount}
-                  outputDir={currentQ.outputDir}
-                  isBusy={Boolean(activeJob)}
-                  onPreviewRuleChange={updateConverterPreviewRule}
-                  onStart={(payload) => startWorkspaceJob("converter", payload)}
-                />
-              )}
+              <div className="relative w-full lg:w-[378px] xl:w-[420px] 2xl:w-[456px] shrink-0 lg:h-full lg:min-h-0">
+                <div
+                  aria-hidden={activeTab !== "converter"}
+                  inert={activeTab !== "converter"}
+                  data-glisse-refraction={activeTab === "converter" ? undefined : "off"}
+                  className={
+                    activeTab === "converter"
+                      ? "relative z-10 lg:h-full"
+                      : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+                  }
+                >
+                  <ConverterWorkspace
+                    bootstrap={bootstrap}
+                    selectedCount={selectedCounts.converter}
+                    outputDir={queues.converter.outputDir}
+                    isBusy={isJobBusy}
+                    onPreviewRuleChange={updateConverterPreviewRule}
+                    onStart={startConverterJob}
+                  />
+                </div>
 
-              {activeTab === "upscaler" && (
-                <UpscalerWorkspace
-                  bootstrap={bootstrap}
-                  selectedCount={currentSelectedCount}
-                  outputDir={currentQ.outputDir}
-                  isBusy={Boolean(activeJob)}
-                  externalModelSelection={externalUpscaleModel}
-                  onOpenModelManager={() => {
-                    setModelModalEngine("realesr");
-                    setModelModalOpen(true);
-                  }}
-                  onPreviewRuleChange={updateUpscalerPreviewRule}
-                  onStart={(payload) => startWorkspaceJob("upscaler", payload)}
-                />
-              )}
+                <div
+                  aria-hidden={activeTab !== "upscaler"}
+                  inert={activeTab !== "upscaler"}
+                  data-glisse-refraction={activeTab === "upscaler" ? undefined : "off"}
+                  className={
+                    activeTab === "upscaler"
+                      ? "relative z-10 lg:h-full"
+                      : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+                  }
+                >
+                  <UpscalerWorkspace
+                    bootstrap={bootstrap}
+                    selectedCount={selectedCounts.upscaler}
+                    outputDir={queues.upscaler.outputDir}
+                    isBusy={isJobBusy}
+                    externalModelSelection={externalUpscaleModel}
+                    onOpenModelManager={openUpscalerModels}
+                    onPreviewRuleChange={updateUpscalerPreviewRule}
+                    onStart={startUpscalerJob}
+                  />
+                </div>
 
-              {activeTab === "denoiser" && (
-                <DenoiserWorkspace
-                  bootstrap={bootstrap}
-                  selectedCount={currentSelectedCount}
-                  outputDir={currentQ.outputDir}
-                  isBusy={Boolean(activeJob)}
-                  onPreviewRuleChange={updateDenoiserPreviewRule}
-                  onStart={(payload) => startWorkspaceJob("denoiser", payload)}
-                />
-              )}
+                <div
+                  aria-hidden={activeTab !== "denoiser"}
+                  inert={activeTab !== "denoiser"}
+                  data-glisse-refraction={activeTab === "denoiser" ? undefined : "off"}
+                  className={
+                    activeTab === "denoiser"
+                      ? "relative z-10 lg:h-full"
+                      : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+                  }
+                >
+                  <DenoiserWorkspace
+                    bootstrap={bootstrap}
+                    selectedCount={selectedCounts.denoiser}
+                    outputDir={queues.denoiser.outputDir}
+                    isBusy={isJobBusy}
+                    onPreviewRuleChange={updateDenoiserPreviewRule}
+                    onStart={startDenoiserJob}
+                  />
+                </div>
 
-              {activeTab === "janai" && (
-                <JanaiWorkspace
-                  bootstrap={bootstrap}
-                  prefs={janaiPrefs}
-                  onChangePrefs={patchJanaiPrefs}
-                  selectedFiles={janaiSelectedFiles}
-                  selectedCount={currentSelectedCount}
-                  outputDir={currentQ.outputDir}
-                  isBusy={Boolean(activeJob)}
-                  externalModelSelection={externalJanaiModel}
-                  downloadProgress={modelDownloads}
-                  onInstallModel={installModelPack}
-                  onSaveSettings={handleSaveSettings}
-                  onOpenModelManager={() => {
-                    setModelModalEngine("janai_ncnn");
-                    setModelModalOpen(true);
-                  }}
-                  onPreviewRuleChange={updateJanaiPreviewRule}
-                  onStart={(payload) => startWorkspaceJob("janai", payload)}
-                />
-              )}
+                <div
+                  aria-hidden={activeTab !== "janai"}
+                  inert={activeTab !== "janai"}
+                  data-glisse-refraction={activeTab === "janai" ? undefined : "off"}
+                  className={
+                    activeTab === "janai"
+                      ? "relative z-10 lg:h-full"
+                      : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+                  }
+                >
+                  <JanaiWorkspace
+                    bootstrap={bootstrap}
+                    prefs={janaiPrefs}
+                    onChangePrefs={patchJanaiPrefs}
+                    selectedFiles={janaiSelectedFiles}
+                    selectedCount={selectedCounts.janai}
+                    outputDir={queues.janai.outputDir}
+                    isBusy={isJobBusy}
+                    externalModelSelection={externalJanaiModel}
+                    downloadProgress={modelDownloads}
+                    onInstallModel={installModelPack}
+                    onSaveSettings={handleSaveSettings}
+                    onOpenModelManager={openJanaiModels}
+                    onPreviewRuleChange={updateJanaiPreviewRule}
+                    onStart={startJanaiJob}
+                  />
+                </div>
+              </div>
 
               <div className="flex-1 min-w-0 min-h-[420px] lg:min-h-0 lg:h-full">
                 <QueuePane
@@ -583,130 +809,64 @@ export default function App() {
                   selectedMap={currentQ.selectedMap}
                   outputDir={currentQ.outputDir}
                   autoOpen={currentQ.autoOpen}
-                  previewRule={previewRules[activeTab]}
+                  previewRule={previewRules[queueTabKey]}
                   dndResetTick={dndResetTick}
-                  onAddFiles={() => handleBrowseFiles(activeTab)}
-                  onAddFolder={() => handleBrowseFolder(activeTab)}
-                  onDropPaths={(paths) => handleDropPathsToWorkspace(activeTab, paths)}
-                  onToggleItem={(path, val) =>
-                    setQueues((prev) => ({
-                      ...prev,
-                      [activeTab]: {
-                        ...prev[activeTab],
-                        selectedMap: { ...prev[activeTab].selectedMap, [path]: val },
-                      },
-                    }))
-                  }
-                  onToggleAll={(val, visiblePaths) =>
-                    setQueues((prev) => {
-                      const nextMap = { ...prev[activeTab].selectedMap };
-                      for (const vp of visiblePaths) nextMap[vp] = val;
-                      return { ...prev, [activeTab]: { ...prev[activeTab], selectedMap: nextMap } };
-                    })
-                  }
-                  onRemoveItem={(path) =>
-                    setQueues((prev) => ({
-                      ...prev,
-                      [activeTab]: {
-                        ...prev[activeTab],
-                        items: prev[activeTab].items.filter((it) => it.path !== path),
-                      },
-                    }))
-                  }
-                  onRemoveUnchecked={() =>
-                    setQueues((prev) => ({
-                      ...prev,
-                      [activeTab]: {
-                        ...prev[activeTab],
-                        items: prev[activeTab].items.filter(
-                          (it) => prev[activeTab].selectedMap[it.path] !== false
-                        ),
-                      },
-                    }))
-                  }
-                  onClear={() =>
-                    setQueues((prev) => ({
-                      ...prev,
-                      [activeTab]: { ...prev[activeTab], items: [], selectedMap: {} },
-                    }))
-                  }
-                  onBrowseOutputDir={() => handleBrowseOutput(activeTab)}
-                  onOpenOutputDir={() => openFolderInOS(currentQ.outputDir)}
-                  onSetAutoOpen={(v) =>
-                    setQueues((prev) => ({
-                      ...prev,
-                      [activeTab]: { ...prev[activeTab], autoOpen: v },
-                    }))
-                  }
-                  onPreviewFile={(fp) => setQuickPreviewPath(fp)}
+                  onAddFiles={qAddFiles}
+                  onAddFolder={qAddFolder}
+                  onDropPaths={qDropPaths}
+                  onToggleItem={qToggleItem}
+                  onToggleAll={qToggleAll}
+                  onRemoveItem={qRemoveItem}
+                  onRemoveUnchecked={qRemoveUnchecked}
+                  onClear={qClear}
+                  onBrowseOutputDir={qBrowseOutputDir}
+                  onOpenOutputDir={qOpenOutputDir}
+                  onSetAutoOpen={qSetAutoOpen}
+                  onPreviewFile={setQuickPreviewPath}
                 />
               </div>
-            </motion.div>
-          )}
+            </div>
 
-          {activeTab === "stitcher" && (
-            <motion.div
-              key="stitcher"
-              initial={{ opacity: 0, y: 8, scale: 0.992 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.992 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="lg:h-full lg:min-h-0"
+            <div
+              aria-hidden={activeTab !== "stitcher"}
+              inert={activeTab !== "stitcher"}
+              data-glisse-refraction={activeTab === "stitcher" ? undefined : "off"}
+              className={
+                activeTab === "stitcher"
+                  ? "relative z-10 lg:h-full lg:min-h-0"
+                  : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+              }
             >
               <StitcherWorkspace
                 groups={stitchGroups}
                 selectedGroupIds={stitchSelectedIds}
                 outputDir={stitchOutputDir}
                 autoOpen={stitchAutoOpen}
-                isBusy={Boolean(activeJob)}
+                isBusy={isJobBusy}
                 dndResetTick={dndResetTick}
-                onToggleGroup={(id, val) =>
-                  setStitchSelectedIds((p) => ({ ...p, [id]: val }))
-                }
-                onAddFilesGroup={async () => {
-                  const chosen = await nativeBrowseFiles(bootstrap?.formats?.upscale);
-                  if (chosen && chosen.length > 0) {
-                    setStitchGroups((prev) => [
-                      ...prev,
-                      {
-                        id: `virtual:Custom Set ${prev.length + 1}`,
-                        name: `Custom Set ${prev.length + 1}`,
-                        is_virtual: true,
-                        files: chosen,
-                        count: chosen.length,
-                      },
-                    ]);
-                  }
-                }}
-                onAddFolderTree={async () => {
-                  const folder = await nativeBrowseFolder();
-                  if (folder) handleDropPathsToWorkspace("stitcher", [folder]);
-                }}
-                onDropPaths={(paths) => handleDropPathsToWorkspace("stitcher", paths)}
-                onRemoveGroup={(id) =>
-                  setStitchGroups((prev) => prev.filter((g) => g.id !== id))
-                }
-                onClearGroups={() => {
-                  setStitchGroups([]);
-                  setStitchSelectedIds({});
-                }}
-                onBrowseOutputDir={() => handleBrowseOutput("stitcher")}
-                onOpenOutputDir={() => openFolderInOS(stitchOutputDir)}
+                onToggleGroup={stToggleGroup}
+                onAddFilesGroup={stAddFilesGroup}
+                onAddFolderTree={stAddFolderTree}
+                onDropPaths={stDropPaths}
+                onRemoveGroup={stRemoveGroup}
+                onClearGroups={stClearGroups}
+                onBrowseOutputDir={stBrowseOutputDir}
+                onOpenOutputDir={stOpenOutputDir}
                 onSetAutoOpen={setStitchAutoOpen}
-                onPreviewFile={(fp) => setQuickPreviewPath(fp)}
-                onStart={(payload) => startWorkspaceJob("stitcher", payload)}
+                onPreviewFile={setQuickPreviewPath}
+                onStart={startStitcherJob}
               />
-            </motion.div>
-          )}
+            </div>
 
-          {activeTab === "settings" && (
-            <motion.div
-              key="settings"
-              initial={{ opacity: 0, y: 8, scale: 0.992 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -6, scale: 0.992 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="lg:h-full lg:min-h-0"
+            <div
+              aria-hidden={activeTab !== "settings"}
+              inert={activeTab !== "settings"}
+              data-glisse-refraction={activeTab === "settings" ? undefined : "off"}
+              className={
+                activeTab === "settings"
+                  ? "relative z-10 lg:h-full lg:min-h-0"
+                  : "absolute inset-0 invisible pointer-events-none z-0 overflow-hidden"
+              }
             >
               <SettingsWorkspace
                 bootstrap={bootstrap}
@@ -714,17 +874,13 @@ export default function App() {
                 onChangeTheme={handleChangeTheme}
                 onSaveSettings={handleSaveSettings}
                 logs={logs}
-                onClearLogs={() => setLogs([])}
-                onJumpToTab={(id) => setActiveTab(id)}
-                onOpenGpuInfo={() => setGpuModalOpen(true)}
-                onOpenModelManager={() => {
-                  setModelModalEngine("all");
-                  setModelModalOpen(true);
-                }}
+                onClearLogs={stClearLogs}
+                onJumpToTab={switchTab}
+                onOpenGpuInfo={openGpuModal}
+                onOpenModelManager={openAllModels}
               />
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          </WorkspaceErrorBoundary>
         </div>
       </main>
 
@@ -826,10 +982,10 @@ export default function App() {
         onUseModel={(item) => {
           setModelModalOpen(false);
           if (item.engine === "janai_ncnn") {
-            setActiveTab("janai");
+            switchTab("janai");
             setExternalJanaiModel({ model_id: item.id, tick: Date.now() });
           } else {
-            setActiveTab("upscaler");
+            switchTab("upscaler");
             setExternalUpscaleModel({ model: item.engine || "realesr", style_model: item.id, tick: Date.now() });
           }
         }}

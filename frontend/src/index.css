@@ -40,10 +40,15 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: var(--bg-deep);
+  background-color: transparent;
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   user-select: none;
+}
+
+html,
+body {
+  background-color: var(--bg-deep, #060913);
 }
 
 /* ── Progress HUD Opaque Mode & Color Swatches ─────────────────────────── */
@@ -80,6 +85,21 @@ input[type="color"].swatch-picker::-webkit-color-swatch {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+.tab-pane-enter {
+  animation: itTabFade 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes itTabFade {
+  from {
+    opacity: 0.72;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Custom Sleek Scrollbar */
@@ -127,9 +147,9 @@ input[type="color"].swatch-picker::-webkit-color-swatch {
   width: 100%;
 }
 
-/* Smooth continuous 1px glass edge so squircle/round corners stay even across diagonal fades */
-.lg-glass[data-rim] {
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 3px var(--lg-drop);
+/* Preserve Glisse's dynamic directional --lg-rim specular shine in ON mode */
+:root[data-liquid-glass="off"] .lg-glass[data-rim] {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 1px 3px var(--lg-drop);
 }
 
 /* Modal layout & native smooth scroll (bypass Glisse SVG ScrollEdges filter trap and match studio theme) */
@@ -215,13 +235,38 @@ input[type="color"].swatch-picker::-webkit-color-swatch {
 }
 
 :root[data-liquid-glass="off"] .lg-glass::after,
+:root[data-liquid-glass="off"] .lg-drawn {
+  display: none !important;
+}
+
+/* Keep Glisse measurement/lens nodes laid out cleanly (non-zero offsetHeight)
+   so pointerdown/drag never divides by 0 -> scale(Infinity), while keeping glass visuals off. */
 :root[data-liquid-glass="off"] .lg-slider-magnified,
 :root[data-liquid-glass="off"] .lg-switch-inset,
-:root[data-liquid-glass="off"] .lg-drawn,
 :root[data-liquid-glass="off"] .lg-segmented .lg-tab-lens,
 :root[data-liquid-glass="off"] .lg-segmented .lg-tab-rim,
 :root[data-liquid-glass="off"] .lg-segmented .lg-tab-lensed {
-  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+:root[data-liquid-glass="off"] .lg-segmented {
+  --lg-lens-grow-x: 0px !important;
+  --lg-lens-grow-y: 0px !important;
+}
+
+:root[data-liquid-glass="off"] .lg-segmented .lg-tab-labels {
+  z-index: 2 !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+
+:root[data-liquid-glass="off"] .lg-segmented .lg-segmented-thumb {
+  z-index: 0 !important;
+  opacity: 1 !important;
+  background: color-mix(in srgb, var(--accent, #0a84ff) 14%, rgb(255 255 255 / 0.09)) !important;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16), 0 2px 6px rgb(0 0 0 / 0.22) !important;
 }
 
 :root[data-liquid-glass="off"] .lg-segmented[data-lifted] .lg-segmented-thumb {

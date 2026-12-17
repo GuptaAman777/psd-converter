@@ -67,7 +67,7 @@ export default function ProgressHud({
         ref={constraintsRef}
         className="fixed inset-2 sm:inset-4 z-40 pointer-events-none flex items-center justify-center"
       >
-        <AnimatePresence mode="wait">
+        <AnimatePresence>
           {activeJob && (
             <motion.div
               key="active-job-hud"

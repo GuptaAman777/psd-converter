@@ -20,7 +20,7 @@ const ENGINES = [
   { id: "srmd", label: "SRMD (Photo & Scans)", engine: "srmd", model: "srmd", cpuSupported: false },
 ];
 
-export default function DenoiserWorkspace({
+function DenoiserWorkspace({
   bootstrap,
   selectedCount,
   outputDir,
@@ -264,3 +264,5 @@ export default function DenoiserWorkspace({
     </GlassPanel>
   );
 }
+
+export default React.memo(DenoiserWorkspace);

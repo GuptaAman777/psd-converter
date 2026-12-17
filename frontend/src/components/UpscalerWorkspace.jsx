@@ -47,7 +47,7 @@ const MODEL_META = {
   },
 };
 
-export default function UpscalerWorkspace({
+function UpscalerWorkspace({
   bootstrap,
   selectedCount,
   outputDir,
@@ -394,3 +394,5 @@ export default function UpscalerWorkspace({
     </GlassPanel>
   );
 }
+
+export default React.memo(UpscalerWorkspace);

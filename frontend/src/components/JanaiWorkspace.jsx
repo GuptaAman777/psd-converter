@@ -41,7 +41,7 @@ const EMPTY_DRAFT = {
   color_chain_id: "",
 };
 
-export default function JanaiWorkspace({
+function JanaiWorkspace({
   bootstrap,
   prefs,
   onChangePrefs,
@@ -1056,3 +1056,5 @@ export default function JanaiWorkspace({
     </GlassPanel>
   );
 }
+
+export default React.memo(JanaiWorkspace);

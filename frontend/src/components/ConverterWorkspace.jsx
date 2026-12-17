@@ -40,7 +40,7 @@ const CUGAN_STYLES = [
   { label: "Nose (Retain Details)", value: "models-nose" },
 ];
 
-export default function ConverterWorkspace({
+function ConverterWorkspace({
   bootstrap,
   selectedCount,
   outputDir,
@@ -132,6 +132,19 @@ export default function ConverterWorkspace({
   const inlineModelGroups = getGroupedModelOptions(upscaleModel, bootstrap?.model_catalog || []);
   const inlineEngineItems = buildComputeEngineItems(inlineCpuMode);
   const inlineDeviceItems = buildComputeDeviceItems(bootstrap, true);
+  const inlineScaleChoices = upscaleStyle.includes("x4") && !upscaleStyle.includes("animevideov3")
+    ? ["4x"]
+    : upscaleModel === "realcugan" && upscaleStyle === "models-nose"
+    ? ["2x"]
+    : upscaleModel === "waifu2x"
+    ? ["1x", "2x", "4x", "8x"]
+    : ["2x", "3x", "4x"];
+
+  useEffect(() => {
+    if (!inlineScaleChoices.includes(upscaleScale)) {
+      setUpscaleScale(inlineScaleChoices[0]);
+    }
+  }, [inlineScaleChoices, upscaleScale]);
 
   const handleUpscaleModelSwitch = (m) => {
     setUpscaleModel(m);
@@ -591,12 +604,7 @@ export default function ConverterWorkspace({
                       label="Inline upscale factor"
                       value={upscaleScale}
                       onValueChange={setUpscaleScale}
-                      items={(upscaleStyle.includes("x4") && !upscaleStyle.includes("animevideov3")
-                        ? ["4x"]
-                        : upscaleModel === "waifu2x"
-                        ? ["1x", "2x", "4x", "8x"]
-                        : ["2x", "3x", "4x"]
-                      ).map((s) => ({ value: s, label: s }))}
+                      items={inlineScaleChoices.map((s) => ({ value: s, label: s }))}
                       className="w-20 shrink-0"
                     />
                     <GlassSelect
@@ -691,3 +699,5 @@ export default function ConverterWorkspace({
     </GlassPanel>
   );
 }
+
+export default React.memo(ConverterWorkspace);
